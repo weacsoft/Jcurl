@@ -18,6 +18,8 @@ public class FormItem {
     private String fileContent;
     /** file 类型时的文件名(不含路径,用于显示) */
     private String fileName;
+    /** file 类型时的 MIME 类型(如 text/plain、application/pdf);为空时按 application/octet-stream 处理 */
+    private String mimeType;
     private boolean enabled = true;
     private String description;
 
@@ -36,6 +38,13 @@ public class FormItem {
         return item;
     }
 
+    /** 创建指定 MIME 类型的文件表单项 */
+    public static FormItem file(String key, String filePath, String mimeType) {
+        FormItem item = file(key, filePath);
+        item.mimeType = mimeType;
+        return item;
+    }
+
     public String getKey() { return key; }
     public void setKey(String key) { this.key = key; }
     public String getValue() { return value; }
@@ -48,6 +57,8 @@ public class FormItem {
     public void setFileContent(String fileContent) { this.fileContent = fileContent; }
     public String getFileName() { return fileName; }
     public void setFileName(String fileName) { this.fileName = fileName; }
+    public String getMimeType() { return mimeType; }
+    public void setMimeType(String mimeType) { this.mimeType = mimeType; }
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
     public String getDescription() { return description; }

@@ -54,6 +54,12 @@ public class HistoryService {
         history.setRequestHeaders(extractEnabledKeyValues(config.getHeaders()));
         history.setRequestBody(config.getBodyContent());
         history.setBodyType(config.getBodyType());
+        history.setFollowRedirects(config.isFollowRedirects());
+        history.setInsecure(config.isInsecure());
+        history.setConnectTimeoutMs(config.getConnectTimeoutMs());
+        history.setReadTimeoutMs(config.getReadTimeoutMs());
+        history.setCallTimeoutMs(config.getCallTimeoutMs());
+        history.setResolve(config.getResolve());
         history.setStatusCode(response.getStatusCode());
         history.setStatusText(response.getStatusText());
         history.setResponseHeaders(mapToKeyValues(response.getResponseHeaders()));

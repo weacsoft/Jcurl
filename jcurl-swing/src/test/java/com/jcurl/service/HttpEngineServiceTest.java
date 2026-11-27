@@ -312,28 +312,27 @@ class HttpEngineServiceTest {
         assertThat(recordedRequest.getHeader("Accept")).isEqualTo("*/*");
     }
 
-    // ===== 新增: GET 带 body (问题5) =====
-    // 注意: MockWebServer 严格遵循 HTTP 规范, 拒绝读取带 body 的 GET 请求 (会抛
-    // IllegalArgumentException), 因此无法用 MockWebServer 验证 GET body 内容。
-    // 这里仅验证 OkHttp 不再因 GET+body 抛 IllegalArgumentException (反射绕过成功),
-    // 请求被发出后 MockWebServer 会拒绝处理, response 为错误状态 (非系统异常)。
+    // ===== GET 携带 body: 按 HTTP 规范丢弃 body =====
+    // OkHttp 禁止 GET/HEAD 携带请求体, 引擎在发送前丢弃 body 并记录警告,
+    // 因此 MockWebServer 收到的是标准无 body GET, 可正常返回 200。
 
     @Test
-    void shouldAttemptGetWithBodyWithoutThrowing() {
-        String body = "{\"query\":\"all\"}";
+    void shouldDropBodyForGetRequest() throws Exception {
         mockWebServer.enqueue(new MockResponse().setResponseCode(200).setBody("ok"));
 
         RequestConfig config = new RequestConfig();
         config.setMethod("GET");
         config.setUrl(mockWebServer.url("/search").toString());
         config.setBodyType("raw");
-        config.setBodyContent(body);
+        config.setBodyContent("{\"query\":\"all\"}");
 
-        // 不应抛出 IllegalArgumentException (OkHttp 原本禁止 GET 带 body)
-        // MockWebServer 会拒绝该请求, 返回错误响应, 但不应抛出异常
         ResponseData response = service.execute(config);
-        // 请求被发出 (MockWebServer 拒绝处理 → 错误响应), 未抛出异常即说明反射绕过成功
-        assertThat(response).isNotNull();
+
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getStatusCode()).isEqualTo(200);
+        RecordedRequest recordedRequest = mockWebServer.takeRequest(2, TimeUnit.SECONDS);
+        assertThat(recordedRequest).isNotNull();
+        assertThat(recordedRequest.getMethod()).isEqualTo("GET");
     }
 
     // ===== 新增: 空 form-data 提交 (问题5) =====

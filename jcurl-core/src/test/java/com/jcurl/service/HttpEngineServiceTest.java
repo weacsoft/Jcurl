@@ -313,4 +313,86 @@ class HttpEngineServiceTest {
         ResponseData response = future.get(5, TimeUnit.SECONDS);
         assertTrue(response.isCancelled(), "响应应标记为已取消");
     }
+
+    // ==================== 新增: 按请求配置 / 网络工具 ====================
+
+    @Test
+    void shouldSetFinalUrlAfterRedirect() throws Exception {
+        // 302 → /api/landed,验证 finalUrl 记录重定向链末端
+        server.enqueue(new MockResponse()
+                .setResponseCode(302)
+                .setHeader("Location", "/api/landed"));
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("landed"));
+
+        RequestConfig config = new RequestConfig("GET", server.url("/api/start").toString());
+        config.setFollowRedirects(true);
+
+        ResponseData response = httpEngine.execute(config, "test-redirect");
+
+        assertEquals(200, response.getStatusCode());
+        assertEquals("landed", response.getBody());
+        assertNotNull(response.getFinalUrl(), "finalUrl 应被设置");
+        assertTrue(response.getFinalUrl().endsWith("/api/landed"),
+                "finalUrl 应为重定向后地址, 实际: " + response.getFinalUrl());
+    }
+
+    @Test
+    void shouldApplyPerRequestCallTimeout() throws Exception {
+        // 服务端延迟 5s 返回, 但调用整体超时设为 800ms, 应触发超时错误
+        server.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("slow")
+                .setBodyDelay(5, TimeUnit.SECONDS));
+
+        RequestConfig config = new RequestConfig("GET", server.url("/api/slow").toString());
+        config.setCallTimeoutMs(800);
+
+        ResponseData response = httpEngine.execute(config, "test-timeout");
+
+        assertNotNull(response.getError(), "整体超时应产生错误");
+        assertFalse(response.isSuccess());
+    }
+
+    @Test
+    void shouldHonorMultipartFileMimeType() throws Exception {
+        server.enqueue(new MockResponse().setBody("ok").setResponseCode(200));
+
+        Path tempFile = Files.createTempFile("test-img", ".png");
+        Files.writeString(tempFile, "fake-png-bytes");
+        try {
+            RequestConfig config = new RequestConfig("POST", server.url("/api/upload").toString());
+            config.setBody(new RequestBody("form-data"));
+            // 指定 image/png MIME
+            config.getBody().getFormItems().add(FormItem.file("image", tempFile.toString(), "image/png"));
+
+            httpEngine.execute(config, "test-mime");
+
+            RecordedRequest recorded = server.takeRequest();
+            String body = recorded.getBody().readUtf8();
+            assertTrue(body.contains("Content-Type: image/png"),
+                    "multipart 文件部分应使用指定 MIME, 实际: " + body);
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
+    }
+
+    @Test
+    void shouldParseResolvePinning() throws Exception {
+        // 验证 dnsFor 对匹配的 host 返回固定地址
+        okhttp3.Dns dns = HttpEngineService.dnsFor("example.com:443:127.0.0.1");
+        assertNotNull(dns);
+        java.util.List<java.net.InetAddress> pinned = dns.lookup("example.com");
+        assertEquals(1, pinned.size());
+        assertEquals("127.0.0.1", pinned.get(0).getHostAddress());
+    }
+
+    @Test
+    void shouldRejectMalformedResolve() {
+        assertThrows(IllegalArgumentException.class, () -> HttpEngineService.dnsFor("not-a-resolve"));
+        // 端口段非法
+        assertThrows(IllegalArgumentException.class,
+                () -> HttpEngineService.dnsFor("example.com:abc:127.0.0.1"));
+        // 地址段不是合法 IP(含冒号但非括号 IPv6)
+        assertThrows(IllegalArgumentException.class,
+                () -> HttpEngineService.dnsFor("example.com:443:127.0.0.1:18723"));
+    }
 }

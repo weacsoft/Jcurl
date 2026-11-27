@@ -192,10 +192,18 @@ public class DefaultHeaderProvider {
         return new ArrayList<>(merged.values());
     }
 
-    /** 根据当前 body 配置解析 raw 模式对应的完整 Content-Type (供 computeAutoHeaders 使用)。 */
+    /**
+     * 解析 raw 模式对应的完整 Content-Type (供 computeAutoHeaders 与请求引擎共用)。
+     * <p>
+     * 优先使用 {@code rawContentType}(完整媒体类型), 缺省按 {@code rawType} 映射。
+     */
     public String resolveRawContentType(RequestBody body) {
         if (body == null || !"raw".equals(body.getType())) {
             return null;
+        }
+        String rawContentType = body.getRawContentType();
+        if (rawContentType != null && !rawContentType.isBlank()) {
+            return rawContentType;
         }
         String rawType = body.getRawType() != null ? body.getRawType() : "text";
         switch (rawType) {

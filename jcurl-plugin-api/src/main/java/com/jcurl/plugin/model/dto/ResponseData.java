@@ -19,6 +19,9 @@ public class ResponseData {
     /** 协议版本,如 "HTTP/1.1" / "HTTP/2" */
     private String protocol;
 
+    /** 重定向后的最终请求 URL(未发生重定向时等于请求 URL;请求未发出时为 null) */
+    private String finalUrl;
+
     /** 响应头 */
     private List<Header> headers = new ArrayList<>();
 
@@ -51,6 +54,8 @@ public class ResponseData {
     public void setStatusText(String statusText) { this.statusText = statusText; }
     public String getProtocol() { return protocol; }
     public void setProtocol(String protocol) { this.protocol = protocol; }
+    public String getFinalUrl() { return finalUrl; }
+    public void setFinalUrl(String finalUrl) { this.finalUrl = finalUrl; }
     public List<Header> getHeaders() {
         if (headers == null) headers = new ArrayList<>();
         return headers;

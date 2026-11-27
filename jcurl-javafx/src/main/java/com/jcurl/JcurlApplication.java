@@ -27,6 +27,9 @@ public class JcurlApplication extends Application {
     /** Spring 容器,在 main() 中创建,供 JavaFX 端获取 Bean */
     private static ConfigurableApplicationContext springContext;
 
+    /** 主视图,在 start() 中获取,供 stop() 释放视图资源 */
+    private MainView mainView;
+
     public static void main(String[] args) {
         // 1. 启动 SpringBoot 容器(非 Web 模式, 非 headless 以支持 JavaFX GUI)
         springContext = new SpringApplicationBuilder(AppConfig.class)
@@ -46,7 +49,7 @@ public class JcurlApplication extends Application {
     @Override
     public void start(Stage stage) throws Exception {
         // 3. 从 Spring 容器获取主视图(已注入所需 Service)
-        MainView mainView = springContext.getBean(MainView.class);
+        mainView = springContext.getBean(MainView.class);
         BorderPane root = mainView.getRoot();
 
         Scene scene = new Scene(root, 1280, 820);
@@ -73,7 +76,10 @@ public class JcurlApplication extends Application {
 
     @Override
     public void stop() {
-        // 4. 窗口关闭时优雅关闭 SpringBoot 容器
+        // 4. 窗口关闭时释放视图资源(WebView 引擎 / 网络工具会话)并优雅关闭 SpringBoot 容器
+        if (mainView != null) {
+            mainView.dispose();
+        }
         if (springContext != null) {
             springContext.close();
         }

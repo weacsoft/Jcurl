@@ -6,9 +6,9 @@
 
 **轻量级跨平台 HTTP API 客户端 — 支持 CLI 命令行、JavaFX 图形界面、Swing 图形界面**
 
-[![Java](https://img.shields.io/badge/Java-17%2B-orange.svg)](https://openjdk.org/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.2.5-green.svg)](https://spring.io/projects/spring-boot)
-[![JavaFX](https://img.shields.io/badge/JavaFX-21-blue.svg)](https://openjfx.io/)
+[![Java](https://img.shields.io/badge/Java-8%20%7C%2017%20%7C%2021-orange.svg)](https://openjdk.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-green.svg)](https://spring.io/projects/spring-boot)
+[![JavaFX](https://img.shields.io/badge/JavaFX-25-blue.svg)](https://openjfx.io/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -26,8 +26,8 @@ Jcurl is a desktop HTTP API client inspired by Postman, with a curl-compatible C
 | Module | Description | Tech Stack |
 |--------|-------------|------------|
 | `jcurl-plugin-api` | Shared plugin API (JDK 8) | JDK 8, Jackson annotations |
-| `jcurl-core` | Core backend + CLI | SpringBoot 3.2, JDK 17, OkHttp, Jackson |
-| `jcurl-javafx` | Modern GUI (Win11+) | JavaFX 21, RichTextFX, Win11 Fluent design |
+| `jcurl-core` | Core backend + CLI | SpringBoot 3.5, JDK 17, OkHttp, Jackson |
+| `jcurl-javafx` | Modern GUI (Win11+) | JavaFX 25, RichTextFX, Win11 Fluent design, JDK 21 |
 | `jcurl-swing` | Legacy GUI (Win7+) | Swing, FlatLaf, SpringBoot 2.7, JDK 8 |
 | `jcurl-plugin-demo` | Demo JAR plugin | JDK 8 |
 
@@ -44,6 +44,8 @@ Jcurl is a desktop HTTP API client inspired by Postman, with a curl-compatible C
 - **Performance testing** — Concurrent requests, percentile stats (p50/p90/p99)
 - **Collection management** — Drag-and-drop reordering, import/export (Postman v2.1, OpenAPI 3.0, cURL)
 - **Auto headers** — 6 default headers with per-header checkbox disable
+- **Network diagnostics** — CLI subcommands `nslookup` (DNS), `ping`/`tcping` (TCP connect probe), `telnet` (interactive session); Swing GUI "工具 → 网络工具" dialog with the same three tools
+- **curl semantics** — no redirect following unless `-L`; TLS certificate verification by default (`-k` to skip); `--resolve` custom DNS; decimal-second `--max-time`/`--connect-timeout`; `%{url_effective}` reports the final URL after redirects
 
 ### Screenshots
 
@@ -59,9 +61,9 @@ Jcurl is a desktop HTTP API client inspired by Postman, with a curl-compatible C
 
 #### Prerequisites
 
-- **JDK 17+** required for building all modules (JDK 8 modules are compiled with `--release 8`)
+- **JDK 21+** required for building all modules (JDK 8 modules are compiled with `--release 8`)
 - **Maven 3.6+**
-- Set `JAVA_HOME` to your JDK 17+ installation directory
+- Set `JAVA_HOME` to your JDK 21+ installation directory
 
 #### Steps
 
@@ -90,7 +92,7 @@ mvn clean package -DskipTests
 # CLI mode (curl-compatible) — requires JDK 17+
 java --add-modules jdk.compiler -jar jcurl-core/target/jcurl-core-0.1.0-SNAPSHOT-exec.jar https://httpbin.org/get
 
-# JavaFX GUI — requires JDK 17+
+# JavaFX GUI — requires JDK 21+
 java --add-modules jdk.compiler -jar jcurl-javafx/target/jcurl-javafx-0.1.0-SNAPSHOT.jar
 
 # Swing GUI — requires JDK 8+ (use JDK for .java plugin compilation)
@@ -123,6 +125,12 @@ java -jar jcurl-core.jar -s -o response.json -w "%{http_code} %{time_total}s\n" 
 
 # Multipart form upload
 java -jar jcurl-core.jar -F "file=@photo.jpg" -F "name=hello" https://httpbin.org/post
+
+# Network diagnostics (no HTTP request is made)
+java -jar jcurl-core.jar nslookup example.com
+java -jar jcurl-core.jar ping 1.1.1.1 443
+java -jar jcurl-core.jar tcping 1.1.1.1 443
+java -jar jcurl-core.jar telnet 127.0.0.1 25
 ```
 
 ### Plugin Development
@@ -175,8 +183,9 @@ jcurl/
 
 ### Requirements
 
-- **Build**: JDK 17+ and Maven 3.6+
-- **CLI + JavaFX runtime**: JDK 17+
+- **Build**: JDK 21+ and Maven 3.6+
+- **CLI runtime**: JDK 17+
+- **JavaFX runtime**: JDK 21+
 - **Swing runtime**: JDK 8+ (Win7 compatible)
 - **Plugin compilation**: JDK required (JRE cannot compile `.java` plugins; `.jar` plugins work in JRE)
 
@@ -196,8 +205,8 @@ Jcurl 是一个受 Postman 启发的桌面 HTTP API 客户端，同时提供 cur
 | 模块 | 说明 | 技术栈 |
 |------|------|--------|
 | `jcurl-plugin-api` | 共享插件 API (JDK 8) | JDK 8, Jackson annotations |
-| `jcurl-core` | 核心后端 + CLI 命令行 | SpringBoot 3.2, JDK 17, OkHttp, Jackson |
-| `jcurl-javafx` | 新版图形界面 (Win11+) | JavaFX 21, RichTextFX, Win11 Fluent 风格 |
+| `jcurl-core` | 核心后端 + CLI 命令行 | SpringBoot 3.5, JDK 17, OkHttp, Jackson |
+| `jcurl-javafx` | 新版图形界面 (Win11+) | JavaFX 25, RichTextFX, Win11 Fluent 风格, JDK 21 |
 | `jcurl-swing` | 旧版图形界面 (Win7+) | Swing, FlatLaf, SpringBoot 2.7, JDK 8 |
 | `jcurl-plugin-demo` | JAR 插件示例 | JDK 8 |
 
@@ -214,6 +223,8 @@ Jcurl 是一个受 Postman 启发的桌面 HTTP API 客户端，同时提供 cur
 - **性能测试** — 并发请求，百分位统计（p50/p90/p99）
 - **集合管理** — 拖拽排序，支持导入/导出（Postman v2.1、OpenAPI 3.0、cURL）
 - **自动请求头** — 6 个默认头自动合并，每个头可单独 CheckBox 取消
+- **网络诊断** — CLI 子命令 `nslookup`（DNS 解析）、`ping`/`tcping`（TCP 连通探测）、`telnet`（交互式会话）；Swing 界面"工具 → 网络工具"对话框提供同等功能
+- **curl 语义** — 未提供 `-L` 时不自动跟随重定向；默认执行 TLS 证书验证（`-k` 跳过）；`--resolve` 自定义 DNS；`--max-time`/`--connect-timeout` 支持小数秒；`%{url_effective}` 返回重定向后的最终 URL
 
 ### 运行截图
 

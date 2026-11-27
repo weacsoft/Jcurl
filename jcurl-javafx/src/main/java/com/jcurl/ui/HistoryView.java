@@ -188,8 +188,8 @@ public class HistoryView {
             historyData.setAll(records);
             log.debug("刷新历史记录: count={}", records.size());
         } catch (Exception e) {
+            // 加载失败时保留已显示的列表,避免瞬时错误清空界面
             log.error("加载历史记录失败", e);
-            historyData.clear();
         }
     }
 

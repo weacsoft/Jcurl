@@ -250,11 +250,32 @@ public class InheritanceMerger {
         copy.setType(src.getType());
         copy.setContent(src.getContent());
         copy.setRawType(src.getRawType());
+        copy.setRawContentType(src.getRawContentType());
         copy.setFilePath(src.getFilePath());
-        // 深拷贝 formItems
+        copy.setFileContent(src.getFileContent());
+        copy.setFileName(src.getFileName());
+        // 深拷贝 formItems, 避免合并结果与持久化节点共享同一 FormItem 实例
         if (src.getFormItems() != null) {
-            src.getFormItems().forEach(item -> copy.getFormItems().add(item));
+            for (com.jcurl.plugin.model.component.FormItem item : src.getFormItems()) {
+                copy.getFormItems().add(copyFormItem(item));
+            }
         }
+        return copy;
+    }
+
+    private com.jcurl.plugin.model.component.FormItem copyFormItem(
+            com.jcurl.plugin.model.component.FormItem src) {
+        com.jcurl.plugin.model.component.FormItem copy =
+                new com.jcurl.plugin.model.component.FormItem();
+        copy.setKey(src.getKey());
+        copy.setValue(src.getValue());
+        copy.setType(src.getType());
+        copy.setFilePath(src.getFilePath());
+        copy.setFileContent(src.getFileContent());
+        copy.setFileName(src.getFileName());
+        copy.setMimeType(src.getMimeType());
+        copy.setEnabled(src.isEnabled());
+        copy.setDescription(src.getDescription());
         return copy;
     }
 }

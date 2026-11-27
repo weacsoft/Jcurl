@@ -74,6 +74,8 @@ public class ResponseView implements ResponseListener {
     private Label timeLabel;
     private Label sizeLabel;
     private Label ttfbLabel;
+    /** 最终 URL 标签(重定向链末端;引擎在请求完成时总是填充, 未发生重定向时等于请求 URL) */
+    private Label finalUrlLabel;
 
     // Body 标签页
     private StackPane bodyStack;
@@ -113,6 +115,17 @@ public class ResponseView implements ResponseListener {
         Platform.runLater(() -> updateResponse(response));
     }
 
+    /** 释放预览区资源(应用退出时调用): 取消可能仍在进行中的导航; WebView 引擎本身由 JavaFX 工具链在退出时回收 */
+    public void dispose() {
+        try {
+            if (previewWebView != null && previewWebView.getEngine() != null) {
+                previewWebView.getEngine().load("about:blank");
+            }
+        } catch (Exception e) {
+            log.warn("释放 WebView 预览资源失败", e);
+        }
+    }
+
     // ==================== UI 构建 ====================
 
     private void buildView() {
@@ -143,11 +156,14 @@ public class ResponseView implements ResponseListener {
         root.getChildren().add(tabPane);
     }
 
-    private HBox buildInfoBar() {
-        HBox bar = new HBox(16);
+    private VBox buildInfoBar() {
+        VBox bar = new VBox(4);
         bar.getStyleClass().add("response-info-bar");
         bar.setPadding(new Insets(8));
-        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setAlignment(Pos.TOP_LEFT);
+
+        HBox metricRow = new HBox(16);
+        metricRow.setAlignment(Pos.CENTER_LEFT);
 
         statusCodeLabel = new Label("--");
         statusCodeLabel.getStyleClass().add("status-code-label");
@@ -164,9 +180,15 @@ public class ResponseView implements ResponseListener {
         ttfbLabel = new Label("首字节: --");
         ttfbLabel.getStyleClass().add("metric-label");
 
-        bar.getChildren().addAll(statusCodeLabel, statusTextLabel,
+        metricRow.getChildren().addAll(statusCodeLabel, statusTextLabel,
                 new Separator(javafx.geometry.Orientation.VERTICAL),
                 timeLabel, sizeLabel, ttfbLabel);
+
+        finalUrlLabel = new Label("");
+        finalUrlLabel.getStyleClass().add("metric-label");
+        finalUrlLabel.setWrapText(true);
+
+        bar.getChildren().addAll(metricRow, finalUrlLabel);
         return bar;
     }
 
@@ -446,6 +468,14 @@ public class ResponseView implements ResponseListener {
         }
 
         sizeLabel.setText(formatSize(response.getSize()));
+
+        // 最终 URL(重定向链末端; 未发生重定向时等于请求 URL, 仍予展示)
+        String finalUrl = response.getFinalUrl();
+        if (response.getError() != null || finalUrl == null || finalUrl.isBlank()) {
+            finalUrlLabel.setText("");
+        } else {
+            finalUrlLabel.setText("最终 URL: " + finalUrl);
+        }
 
         // 响应体
         String body = response.getBody();

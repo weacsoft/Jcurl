@@ -206,20 +206,20 @@ public class CurlArgParser {
                     case "location":
                         options.setFollowRedirects(true);
                         break;
-                    case "connect-timeout":
-                        try {
-                            options.setConnectTimeout(Integer.parseInt(value));
-                        } catch (NumberFormatException e) {
-                            errors.add("无效的连接超时值: " + value);
+                    case "connect-timeout": {
+                        Long ms = parseTimeoutSeconds(value, "连接超时", errors);
+                        if (ms != null) {
+                            options.setConnectTimeout(ms);
                         }
                         break;
-                    case "max-time":
-                        try {
-                            options.setMaxTime(Integer.parseInt(value));
-                        } catch (NumberFormatException e) {
-                            errors.add("无效的最大时间值: " + value);
+                    }
+                    case "max-time": {
+                        Long ms = parseTimeoutSeconds(value, "最大时间", errors);
+                        if (ms != null) {
+                            options.setMaxTime(ms);
                         }
                         break;
+                    }
                     case "insecure":
                         options.setInsecure(true);
                         break;
@@ -317,13 +317,13 @@ public class CurlArgParser {
                             case 'w':
                                 options.setWriteOut(val);
                                 break;
-                            case 'm':
-                                try {
-                                    options.setMaxTime(Integer.parseInt(val));
-                                } catch (NumberFormatException e) {
-                                    errors.add("无效的最大时间值: " + val);
+                            case 'm': {
+                                Long ms = parseTimeoutSeconds(val, "最大时间", errors);
+                                if (ms != null) {
+                                    options.setMaxTime(ms);
                                 }
                                 break;
+                            }
                         }
                         j = opts.length(); // 已消费剩余部分
                     } else {
@@ -420,6 +420,22 @@ public class CurlArgParser {
     // ==================== 辅助方法 ====================
 
     /**
+     * 解析秒数形式的超时值(支持小数, 与 curl 一致, 如 0.5), 返回毫秒; 非法时记录错误并返回 null。
+     */
+    private Long parseTimeoutSeconds(String value, String label, List<String> errors) {
+        try {
+            double seconds = Double.parseDouble(value.trim());
+            if (seconds < 0) {
+                throw new NumberFormatException("负数");
+            }
+            return (long) Math.round(seconds * 1000.0);
+        } catch (NumberFormatException e) {
+            errors.add("无效的" + label + "值: " + value);
+            return null;
+        }
+    }
+
+    /**
      * 追加数据到累积器, 多次 -d 以 & 分隔。
      */
     private void appendData(StringBuilder builder, String data) {
@@ -457,7 +473,7 @@ public class CurlArgParser {
             } catch (IOException e) {
                 log.warn("读取数据文件失败: {}", filePath, e);
                 errors.add("无法读取数据文件: " + filePath);
-                return value;
+                return null;
             }
         }
         return value;
@@ -493,7 +509,7 @@ public class CurlArgParser {
             } catch (IOException e) {
                 log.warn("读取数据文件失败: {}", filePath, e);
                 errors.add("无法读取数据文件: " + filePath);
-                return value;
+                return null;
             }
         }
 
@@ -558,15 +574,22 @@ public class CurlArgParser {
         }
 
         if (fieldValue.startsWith("@")) {
-            // 文件上传
+            // 文件上传, 支持 ;type=<mime> 指定 Content-Type
             String fileSpec = fieldValue.substring(1);
             String filePath = fileSpec;
-            // 解析 ;type= 语法
+            String mimeType = null;
             int semiIdx = fileSpec.indexOf(';');
             if (semiIdx >= 0) {
                 filePath = fileSpec.substring(0, semiIdx);
+                String tail = fileSpec.substring(semiIdx + 1);
+                if (tail.toLowerCase().startsWith("type=")) {
+                    mimeType = tail.substring(5).trim();
+                    if (mimeType.isEmpty()) {
+                        mimeType = null;
+                    }
+                }
             }
-            FormItem item = FormItem.file(key, filePath);
+            FormItem item = FormItem.file(key, filePath, mimeType);
             try {
                 item.setFileName(Path.of(filePath).getFileName().toString());
             } catch (Exception e) {
@@ -653,10 +676,10 @@ public class CurlArgParser {
         private String writeOut;
         /** 跟随重定向 (-L) */
         private boolean followRedirects;
-        /** 连接超时秒数 (--connect-timeout) */
-        private Integer connectTimeout;
-        /** 最大请求时间秒数 (-m) */
-        private Integer maxTime;
+        /** 连接超时毫秒数 (--connect-timeout, 输入单位秒, 支持小数) */
+        private Long connectTimeout;
+        /** 最大请求时间毫秒数 (-m, 输入单位秒, 支持小数) */
+        private Long maxTime;
         /** 跳过 SSL 验证 (-k) */
         private boolean insecure;
         /** 自定义 DNS 解析 (--resolve) */
@@ -684,11 +707,11 @@ public class CurlArgParser {
         public boolean isFollowRedirects() { return followRedirects; }
         public void setFollowRedirects(boolean followRedirects) { this.followRedirects = followRedirects; }
 
-        public Integer getConnectTimeout() { return connectTimeout; }
-        public void setConnectTimeout(Integer connectTimeout) { this.connectTimeout = connectTimeout; }
+        public Long getConnectTimeout() { return connectTimeout; }
+        public void setConnectTimeout(Long connectTimeout) { this.connectTimeout = connectTimeout; }
 
-        public Integer getMaxTime() { return maxTime; }
-        public void setMaxTime(Integer maxTime) { this.maxTime = maxTime; }
+        public Long getMaxTime() { return maxTime; }
+        public void setMaxTime(Long maxTime) { this.maxTime = maxTime; }
 
         public boolean isInsecure() { return insecure; }
         public void setInsecure(boolean insecure) { this.insecure = insecure; }

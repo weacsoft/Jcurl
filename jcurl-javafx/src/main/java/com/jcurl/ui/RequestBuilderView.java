@@ -142,8 +142,10 @@ public class RequestBuilderView implements RequestSelectionListener {
     private CheckBox includeCookiesCheckBox;
     /** Cookie 预览标签 (位于 Headers 表格下方, 展示将随请求发送的 Cookie) */
     private Label cookiePreviewLabel;
-    /** 自动重定向复选框 (默认勾选, 可取消以查看 301/302 原始响应) */
+    /** 自动重定向复选框 (默认不勾选, 与 curl 默认行为一致; 勾选时跟随 301/302/303/307/308 重定向) */
     private CheckBox followRedirectsCheckBox;
+    /** 跳过证书校验复选框 (默认不勾选; 勾选时信任所有 SSL 证书, 对应 curl -k / --insecure) */
+    private CheckBox insecureCheckBox;
     /**
      * 被用户在 autoHeadersBox 中取消勾选的自动头 key(小写)。
      * <p>
@@ -157,6 +159,8 @@ public class RequestBuilderView implements RequestSelectionListener {
     private VBox bodyContent;
     private TextArea rawBodyArea;
     private ComboBox<String> rawTypeCombo;
+    /** raw 请求体的完整 Content-Type(如 application/json; charset=utf-8);留空时按格式推导 */
+    private TextField rawContentTypeField;
     private TableView<FormDataRow> formDataTable;
     private final ObservableList<FormDataRow> formDataData = FXCollections.observableArrayList();
     private Label binaryFileLabel;
@@ -182,7 +186,7 @@ public class RequestBuilderView implements RequestSelectionListener {
     /** 当前请求的 executionId(用于取消) */
     private String currentExecutionId;
 
-    // ==================== 变量自动补全 (Task 1) ====================
+    // ==================== 变量自动补全 ====================
     /** 变量补全弹窗 */
     private Popup variablePopup;
     /** 补全列表视图 */
@@ -271,7 +275,7 @@ public class RequestBuilderView implements RequestSelectionListener {
 
         // 初始化自动生成头展示
         updateAutoHeaders();
-        // 初始化变量自动补全弹窗 (Task 1)
+        // 初始化变量自动补全弹窗
         initVariableCompletion();
     }
 
@@ -293,20 +297,20 @@ public class RequestBuilderView implements RequestSelectionListener {
         urlField.setPromptText("输入请求 URL (如 https://api.example.com/users)");
         urlField.getStyleClass().add("url-field");
         HBox.setHgrow(urlField, Priority.ALWAYS);
-        // Fix 1: URL 失焦时解析查询参数填充到 Params 表格
+        // URL 失焦时解析查询参数填充到 Params 表格
         urlField.focusedProperty().addListener((obs, old, focused) -> {
             if (!focused) syncUrlToParams();
         });
         // URL 文本变化时刷新 Cookie 预览 (覆盖用户输入与程序化 setText, 如加载请求/历史)
         urlField.textProperty().addListener((obs, old, newVal) -> updateCookiePreview(newVal));
-        // Task 1: URL 输入框变量自动补全
+        // URL 输入框变量自动补全
         setupVariableCompletion(urlField);
 
         sendButton = new Button("发送");
         sendButton.getStyleClass().add("send-button");
         sendButton.setOnAction(e -> sendRequest());
 
-        // Task 2: 保存请求按钮 — 保存到当前集合
+        // 保存请求按钮 — 保存到当前集合
         saveButton = new Button("保存请求");
         saveButton.getStyleClass().add("save-button");
         saveButton.setTooltip(new Tooltip("保存请求到当前集合"));
@@ -326,11 +330,11 @@ public class RequestBuilderView implements RequestSelectionListener {
     private VBox buildParamsTab() {
         VBox container = createTabContainer();
 
-        // Fix 1: Params 表格内容变化时反向更新 URL
+        // Params 表格内容变化时反向更新 URL
         paramsData.addListener((ListChangeListener<KeyValueRow>) c -> syncParamsToUrl());
 
         paramsTable = createKeyValueTable(paramsData, "查询参数", this::syncParamsToUrl, false);
-        // Task 3: 右键复制菜单
+        // 右键复制菜单
         attachCopyContextMenu(paramsTable);
 
         Button addBtn = new Button("+ 添加参数");
@@ -359,9 +363,9 @@ public class RequestBuilderView implements RequestSelectionListener {
     private VBox buildHeadersTab() {
         VBox container = createTabContainer();
 
-        // Fix 2: Headers 表格(使用过滤视图,Key 列带下拉自动补全)
+        // Headers 表格(使用过滤视图,Key 列带下拉自动补全)
         headersTable = createKeyValueTable(headersFiltered, "请求头", null, true);
-        // Task 3: 右键复制菜单
+        // 右键复制菜单
         attachCopyContextMenu(headersTable);
 
         Button addBtn = new Button("+ 添加请求头");
@@ -370,7 +374,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         Button removeBtn = new Button("- 删除选中");
         removeBtn.setOnAction(e -> headersData.removeAll(headersTable.getSelectionModel().getSelectedItems()));
 
-        // Fix 3: 切换是否显示自动生成的头
+        // 切换是否显示自动生成的头
         ToggleButton showAutoBtn = new ToggleButton("显示自动头");
         showAutoBtn.setSelected(showAutoHeaders);
         showAutoBtn.selectedProperty().addListener((obs, o, n) -> {
@@ -392,7 +396,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         // 文本模式编辑区(初始隐藏)
         headersTextArea = createTextModeArea("每行一个请求头, 格式: key: value\n以 # 开头表示禁用该行\n支持中英文冒号");
 
-        // Fix 3: 自动生成头只读区域(位于表格上方)
+        // 自动生成头只读区域(位于表格上方)
         autoHeadersBox = new VBox(2);
         autoHeadersBox.setPadding(new Insets(6));
         autoHeadersBox.getStyleClass().add("auto-headers-box");
@@ -706,7 +710,7 @@ public class RequestBuilderView implements RequestSelectionListener {
     }
 
     /**
-     * Task 5: 更新自动生成的头(可交互)区域。
+     * 更新自动生成的头(可交互)区域。
      * <p>
      * 委托 {@link DefaultHeaderProvider#computeDisplayAutoHeaders} 计算自动头列表
      * (5 个静态默认头 + Body 推导的 Content-Type + Auth 派生头)。
@@ -735,6 +739,10 @@ public class RequestBuilderView implements RequestSelectionListener {
             RequestBody tempBody = new RequestBody();
             tempBody.setType("raw");
             tempBody.setRawType(rawTypeCombo != null ? rawTypeCombo.getValue() : "text");
+            if (rawContentTypeField != null && rawContentTypeField.getText() != null
+                    && !rawContentTypeField.getText().isBlank()) {
+                tempBody.setRawContentType(rawContentTypeField.getText().trim());
+            }
             rawContentType = defaultHeaderProvider.resolveRawContentType(tempBody);
         }
 
@@ -814,12 +822,19 @@ public class RequestBuilderView implements RequestSelectionListener {
         bodyTypeCombo.setOnAction(e -> switchBodyType(bodyTypeCombo.getValue()));
         typeBar.getChildren().add(bodyTypeCombo);
 
-        // 自动重定向开关 (默认勾选, 与 Swing 版保持一致)
+        // 自动重定向开关 (默认不勾选, 与 curl 默认行为一致)
         followRedirectsCheckBox = new CheckBox("自动重定向");
-        followRedirectsCheckBox.setSelected(true);
+        followRedirectsCheckBox.setSelected(false);
         followRedirectsCheckBox.setTooltip(new Tooltip(
                 "勾选时自动跟随 301/302/303/307/308 重定向; 取消则返回原始重定向响应"));
         typeBar.getChildren().add(followRedirectsCheckBox);
+
+        // 跳过证书校验开关 (默认不勾选, 对应 curl -k / --insecure)
+        insecureCheckBox = new CheckBox("跳过证书校验");
+        insecureCheckBox.setSelected(false);
+        insecureCheckBox.setTooltip(new Tooltip(
+                "信任所有 SSL 证书, 忽略证书错误(对应 curl -k); 仅在调试自签名证书环境时使用"));
+        typeBar.getChildren().add(insecureCheckBox);
 
         bodyContent = new VBox(8);
 
@@ -828,17 +843,21 @@ public class RequestBuilderView implements RequestSelectionListener {
         rawTypeCombo.setValue("json");
         rawTypeCombo.setCellFactory(lv -> mappingCell(this::rawTypeDisplay));
         rawTypeCombo.setButtonCell(mappingCell(this::rawTypeDisplay));
-        // Fix 3: raw 格式变化时刷新自动头
         rawTypeCombo.setOnAction(e -> updateAutoHeaders());
+
+        rawContentTypeField = new TextField();
+        rawContentTypeField.setPromptText("完整 Content-Type, 如 application/json; charset=utf-8(留空按格式推导)");
+        rawContentTypeField.setPrefColumnCount(34);
+        rawContentTypeField.textProperty().addListener((obs, oldV, newV) -> updateAutoHeaders());
 
         rawBodyArea = new TextArea();
         rawBodyArea.setPromptText("输入请求体内容...");
         rawBodyArea.setWrapText(true);
         rawBodyArea.setPrefRowCount(15);
-        // Task 1: raw body 编辑区变量自动补全
+        // raw body 编辑区变量自动补全
         setupVariableCompletion(rawBodyArea);
 
-        // form-data 表格(Fix 6: type 可切换, file 读取 Base64)
+        // form-data 表格(type 可切换, file 读取 Base64)
         formDataTable = new TableView<>();
         setupFormDataTable();
 
@@ -849,7 +868,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         return container;
     }
 
-    /** Fix 6: form-data 表格列配置(enabled 在前、Key、Type 下拉、Value 自适应文本/文件) */
+    /** form-data 表格列配置(enabled 在前、Key、Type 下拉、MIME、Value 自适应文本/文件) */
     private void setupFormDataTable() {
         formDataTable.setEditable(true);
 
@@ -879,6 +898,13 @@ public class RequestBuilderView implements RequestSelectionListener {
             formDataTable.refresh();
         });
 
+        // MIME 列(file 类型的 MIME,失焦确认;留空按 application/octet-stream 处理)
+        TableColumn<FormDataRow, String> mimeTypeCol = new TableColumn<>("MIME");
+        mimeTypeCol.setCellValueFactory(p -> p.getValue().mimeTypeProperty());
+        mimeTypeCol.setCellFactory(col -> createCommitOnFocusLostCell());
+        mimeTypeCol.setPrefWidth(150);
+        mimeTypeCol.setOnEditCommit(e -> e.getRowValue().setMimeType(e.getNewValue()));
+
         // Value 列(text 时可编辑,file 时显示文件名并打开选择器)
         TableColumn<FormDataRow, String> valueCol = new TableColumn<>("Value");
         valueCol.setCellValueFactory(p -> p.getValue().valueProperty());
@@ -886,7 +912,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         valueCol.setPrefWidth(280);
         valueCol.setOnEditCommit(e -> e.getRowValue().setValue(e.getNewValue()));
 
-        formDataTable.getColumns().addAll(enabledCol, keyCol, typeCol, valueCol);
+        formDataTable.getColumns().addAll(enabledCol, keyCol, typeCol, mimeTypeCol, valueCol);
         formDataTable.setItems(formDataData);
         formDataTable.setPrefHeight(300);
     }
@@ -897,12 +923,13 @@ public class RequestBuilderView implements RequestSelectionListener {
         switch (type) {
             case "raw" -> {
                 HBox rawBar = new HBox(8);
-                rawBar.getChildren().addAll(new Label("格式:"), rawTypeCombo);
+                rawBar.getChildren().addAll(new Label("格式:"), rawTypeCombo,
+                        new Label("Content-Type:"), rawContentTypeField);
                 bodyContent.getChildren().addAll(rawBar, rawBodyArea);
             }
             case "form-data" -> {
                 VBox formBox = new VBox(8);
-                // Fix 6: 统一用 "+ 添加" 按钮,添加后可切换 type
+                // 统一用 "+ 添加" 按钮,添加后可切换 type
                 Button addBtn = new Button("+ 添加");
                 addBtn.setOnAction(e -> formDataData.add(new FormDataRow("", "text", "", true)));
                 Button removeBtn = new Button("- 删除选中");
@@ -934,11 +961,11 @@ public class RequestBuilderView implements RequestSelectionListener {
                 bodyContent.getChildren().add(hint);
             }
         }
-        // Fix 3: body 类型变化时刷新自动头
+        // body 类型变化时刷新自动头
         updateAutoHeaders();
     }
 
-    /** Fix 6: binary 文件选择 — 读取为 Base64 存储,仅显示文件名 */
+    /** binary 文件选择 — 读取为 Base64 存储,仅显示文件名 */
     private void chooseBinaryFile() {
         FileChooser fc = new FileChooser();
         File file = fc.showOpenDialog(root.getScene().getWindow());
@@ -988,7 +1015,7 @@ public class RequestBuilderView implements RequestSelectionListener {
                 basicUsername.setPromptText("用户名");
                 basicPassword = new PasswordField();
                 basicPassword.setPromptText("密码");
-                // Fix 3: 凭据变化时刷新自动头
+                // 凭据变化时刷新自动头
                 basicUsername.textProperty().addListener((obs, o, n) -> updateAutoHeaders());
                 basicPassword.textProperty().addListener((obs, o, n) -> updateAutoHeaders());
                 authContent.getChildren().addAll(
@@ -998,7 +1025,7 @@ public class RequestBuilderView implements RequestSelectionListener {
             case "bearer" -> {
                 bearerToken = new TextField();
                 bearerToken.setPromptText("Bearer Token");
-                // Fix 3: token 变化时刷新自动头
+                // token 变化时刷新自动头
                 bearerToken.textProperty().addListener((obs, o, n) -> updateAutoHeaders());
                 authContent.getChildren().addAll(new Label("Token:"), bearerToken);
             }
@@ -1025,11 +1052,11 @@ public class RequestBuilderView implements RequestSelectionListener {
                 authContent.getChildren().add(hint);
             }
         }
-        // Fix 3: auth 类型变化时刷新自动头
+        // auth 类型变化时刷新自动头
         updateAutoHeaders();
     }
 
-    // ==================== URL ↔ Params 同步 (Fix 1) ====================
+    // ==================== URL ↔ Params 同步 ====================
 
     /** 解析 URL 查询字符串,填充到 Params 表格(保留同 key 的 description) */
     private void syncUrlToParams() {
@@ -1142,6 +1169,12 @@ public class RequestBuilderView implements RequestSelectionListener {
         config.setHeaders(record.getHeaders() != null ? record.getHeaders() : new ArrayList<>());
         config.setBody(record.getBody() != null ? record.getBody() : new RequestBody());
         config.setAuth(record.getAuth() != null ? record.getAuth() : AuthConfig.none());
+        config.setFollowRedirects(record.isFollowRedirects());
+        config.setInsecure(record.isInsecure());
+        config.setConnectTimeoutMs(record.getConnectTimeoutMs());
+        config.setReadTimeoutMs(record.getReadTimeoutMs());
+        config.setCallTimeoutMs(record.getCallTimeoutMs());
+        config.setResolve(record.getResolve());
 
         Platform.runLater(() -> loadConfigToUI(config));
     }
@@ -1150,6 +1183,12 @@ public class RequestBuilderView implements RequestSelectionListener {
     private void loadConfigToUI(RequestConfig config) {
         methodCombo.setValue(config.getMethod());
         urlField.setText(config.getUrl());
+        // 恢复"自动重定向"复选框(与 curl 默认一致, 未显式设置时不勾选)
+        followRedirectsCheckBox.setSelected(config.isFollowRedirects());
+        // 恢复"跳过证书校验"复选框
+        if (insecureCheckBox != null) {
+            insecureCheckBox.setSelected(config.isInsecure());
+        }
 
         // Params(加载时禁止反向同步,避免覆盖 URL)
         syncingUrlParams = true;
@@ -1198,6 +1237,7 @@ public class RequestBuilderView implements RequestSelectionListener {
             if ("raw".equals(body.getType())) {
                 rawTypeCombo.setValue(body.getRawType() != null ? body.getRawType() : "text");
                 rawBodyArea.setText(body.getContent() != null ? body.getContent() : "");
+                rawContentTypeField.setText(body.getRawContentType() != null ? body.getRawContentType() : "");
             } else if ("form-data".equals(body.getType()) || "x-www-form-urlencoded".equals(body.getType())) {
                 formDataData.clear();
                 for (FormItem item : body.getFormItems()) {
@@ -1208,6 +1248,7 @@ public class RequestBuilderView implements RequestSelectionListener {
                     if ("file".equals(item.getType())) {
                         row.setFileContent(item.getFileContent() != null ? item.getFileContent() : "");
                         row.setFileName(item.getFileName() != null ? item.getFileName() : "");
+                        row.setMimeType(item.getMimeType() != null ? item.getMimeType() : "");
                     } else {
                         row.setValue(item.getValue() != null ? item.getValue() : "");
                     }
@@ -1303,6 +1344,10 @@ public class RequestBuilderView implements RequestSelectionListener {
         if ("raw".equals(body.getType())) {
             body.setRawType(rawTypeCombo.getValue());
             body.setContent(rawBodyArea.getText());
+            if (rawContentTypeField != null && rawContentTypeField.getText() != null
+                    && !rawContentTypeField.getText().isBlank()) {
+                body.setRawContentType(rawContentTypeField.getText().trim());
+            }
         } else if ("form-data".equals(body.getType()) || "x-www-form-urlencoded".equals(body.getType())) {
             for (FormDataRow row : formDataData) {
                 if (row.getKey() == null || row.getKey().isBlank()) continue;
@@ -1310,10 +1355,13 @@ public class RequestBuilderView implements RequestSelectionListener {
                 item.setKey(row.getKey());
                 item.setType("file".equals(row.getType()) ? "file" : "text");
                 if ("file".equals(row.getType())) {
-                    // Fix 6: file 类型存储 Base64 内容与文件名
+                    // file 类型存储 Base64 内容与文件名;MIME 缺省时按 application/octet-stream 处理
                     item.setFileContent(row.getFileContent());
                     item.setFileName(row.getFileName());
                     item.setFilePath(null);
+                    if (row.getMimeType() != null && !row.getMimeType().isBlank()) {
+                        item.setMimeType(row.getMimeType().trim());
+                    }
                 } else {
                     item.setValue(row.getValue());
                 }
@@ -1321,7 +1369,7 @@ public class RequestBuilderView implements RequestSelectionListener {
                 body.getFormItems().add(item);
             }
         } else if ("binary".equals(body.getType())) {
-            // Fix 6: binary 存储 Base64 内容与文件名
+            // binary 存储 Base64 内容与文件名
             body.setFilePath(binaryFilePath);
             body.setFileContent(binaryFileContent);
             body.setFileName(binaryFileName);
@@ -1336,6 +1384,9 @@ public class RequestBuilderView implements RequestSelectionListener {
 
         // 自动重定向
         config.setFollowRedirects(followRedirectsCheckBox != null && followRedirectsCheckBox.isSelected());
+
+        // 跳过证书校验 (对应 curl -k)
+        config.setInsecure(insecureCheckBox != null && insecureCheckBox.isSelected());
 
         return config;
     }
@@ -1443,10 +1494,10 @@ public class RequestBuilderView implements RequestSelectionListener {
         }
     }
 
-    // ==================== 保存请求 (Task 2) ====================
+    // ==================== 保存请求 ====================
 
     /**
-     * Task 2: 保存当前请求到所属集合。
+     * 保存当前请求到所属集合。
      * <p>
      * currentRequest 不为 null 时,将 UI 配置写回请求节点并调用
      * {@link CollectionService#saveCollection} 持久化;为 null(临时请求)时
@@ -1501,12 +1552,24 @@ public class RequestBuilderView implements RequestSelectionListener {
         body.setType(src.getType());
         body.setContent(src.getContent());
         body.setRawType(src.getRawType());
+        body.setRawContentType(src.getRawContentType());
         body.setFilePath(src.getFilePath());
         body.setFileContent(src.getFileContent());
         body.setFileName(src.getFileName());
         if (src.getFormItems() != null) {
             for (FormItem item : src.getFormItems()) {
-                body.getFormItems().add(item);
+                // 逐项深拷贝,避免节点与来源配置共享同一 FormItem 实例
+                FormItem copy = new FormItem();
+                copy.setKey(item.getKey());
+                copy.setValue(item.getValue());
+                copy.setType(item.getType());
+                copy.setFilePath(item.getFilePath());
+                copy.setFileContent(item.getFileContent());
+                copy.setFileName(item.getFileName());
+                copy.setMimeType(item.getMimeType());
+                copy.setEnabled(item.isEnabled());
+                copy.setDescription(item.getDescription());
+                body.getFormItems().add(copy);
             }
         }
         node.setBody(body);
@@ -1645,13 +1708,13 @@ public class RequestBuilderView implements RequestSelectionListener {
         return toolbar;
     }
 
-    /** Fix 6: 读取文件内容为 Base64 编码字符串 */
+    /** 读取文件内容为 Base64 编码字符串 */
     private String readFileAsBase64(File file) throws IOException {
         byte[] bytes = Files.readAllBytes(file.toPath());
         return Base64.getEncoder().encodeToString(bytes);
     }
 
-    /** Fix 6: form-data 文件选择 — 读取 Base64 存储,显示文件名 */
+    /** form-data 文件选择 — 读取 Base64 存储,显示文件名 */
     private void chooseFormDataFile(FormDataRow row) {
         if (row == null) return;
         FileChooser fc = new FileChooser();
@@ -1670,8 +1733,8 @@ public class RequestBuilderView implements RequestSelectionListener {
     /**
      * 创建可编辑的 Key-Value 表格(Params / Headers 共用)。
      * <p>
-     * Fix 4: 所有文本列使用失焦自动确认的自定义 Cell。<br>
-     * Fix 5: Enabled 勾选框列放在第一列,表头文字为空,列宽 30px。
+     * 所有文本列使用失焦自动确认的自定义 Cell。<br>
+     * Enabled 勾选框列放在第一列,表头文字为空,列宽 30px。
      *
      * @param data             表格数据源(Headers 传入 FilteredList)
      * @param placeholder      空数据占位提示
@@ -1685,7 +1748,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         TableView<KeyValueRow> table = new TableView<>();
         table.setEditable(true);
         table.setPlaceholder(new Label(placeholder));
-        // Task 4: 用 SortedList 包裹数据源,支持列点击排序(不改变底层数据顺序,
+        // 用 SortedList 包裹数据源,支持列点击排序(不改变底层数据顺序,
         // 因此排序不会反向覆盖 URL 查询串)
         SortedList<KeyValueRow> sortedData = new SortedList<>(data);
         sortedData.comparatorProperty().bind(table.comparatorProperty());
@@ -1698,19 +1761,19 @@ public class RequestBuilderView implements RequestSelectionListener {
         enabledCol.setPrefWidth(30);
         enabledCol.setMinWidth(30);
         enabledCol.setMaxWidth(30);
-        enabledCol.setSortable(true); // Task 4
+        enabledCol.setSortable(true);
 
         // Key 列
         TableColumn<KeyValueRow, String> keyCol = new TableColumn<>("Key");
         keyCol.setCellValueFactory(p -> p.getValue().keyProperty());
         if (useHeaderKeyCombo) {
-            // Fix 2: Headers Key 列带下拉自动补全
+            // Headers Key 列带下拉自动补全
             keyCol.setCellFactory(col -> createHeaderKeyCell());
         } else {
             keyCol.setCellFactory(col -> createCommitOnFocusLostCell());
         }
         keyCol.setPrefWidth(180);
-        keyCol.setSortable(true); // Task 4
+        keyCol.setSortable(true);
         keyCol.setComparator(Comparator.nullsFirst(String.CASE_INSENSITIVE_ORDER));
         keyCol.setOnEditCommit(e -> {
             e.getRowValue().setKey(e.getNewValue());
@@ -1722,7 +1785,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         valueCol.setCellValueFactory(p -> p.getValue().valueProperty());
         valueCol.setCellFactory(col -> createCommitOnFocusLostCell());
         valueCol.setPrefWidth(250);
-        valueCol.setSortable(true); // Task 4
+        valueCol.setSortable(true);
         valueCol.setComparator(Comparator.nullsFirst(String.CASE_INSENSITIVE_ORDER));
         valueCol.setOnEditCommit(e -> {
             e.getRowValue().setValue(e.getNewValue());
@@ -1734,7 +1797,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         descCol.setCellValueFactory(p -> p.getValue().descriptionProperty());
         descCol.setCellFactory(col -> createCommitOnFocusLostCell());
         descCol.setPrefWidth(200);
-        descCol.setSortable(true); // Task 4
+        descCol.setSortable(true);
         descCol.setComparator(Comparator.nullsFirst(String.CASE_INSENSITIVE_ORDER));
         descCol.setOnEditCommit(e -> {
             e.getRowValue().setDescription(e.getNewValue());
@@ -1746,7 +1809,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         return table;
     }
 
-    // ==================== 右键复制 (Task 3) ====================
+    // ==================== 右键复制 ====================
 
     /** 为 Key-Value 表格附加右键复制菜单(复制行 / 复制全部),复制到系统剪贴板 */
     private void attachCopyContextMenu(TableView<KeyValueRow> table) {
@@ -1787,7 +1850,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         Clipboard.getSystemClipboard().setContent(content);
     }
 
-    // ==================== 变量自动补全 (Task 1) ====================
+    // ==================== 变量自动补全实现 ====================
 
     /** 初始化变量补全弹窗(URL 输入框与 raw body 编辑区共用) */
     private void initVariableCompletion() {
@@ -1994,7 +2057,7 @@ public class RequestBuilderView implements RequestSelectionListener {
     // ==================== 自定义 Cell 工厂 ====================
 
     /**
-     * Fix 4: 失焦自动确认输入的文本 Cell 工厂。
+     * 失焦自动确认输入的文本 Cell 工厂。
      * 替代 TextFieldTableCell,无需按回车即可确认。
      */
     private <S> TableCell<S, String> createCommitOnFocusLostCell() {
@@ -2050,7 +2113,7 @@ public class RequestBuilderView implements RequestSelectionListener {
     }
 
     /**
-     * Fix 5: Enabled 勾选框 Cell 工厂(支持 KeyValueRow 与 FormDataRow)。
+     * Enabled 勾选框 Cell 工厂(支持 KeyValueRow 与 FormDataRow)。
      * 勾选状态变化时回调 onRowChange。
      */
     private <S> TableCell<S, Boolean> createEnabledCell(Runnable onRowChange) {
@@ -2083,7 +2146,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         };
     }
 
-    /** Fix 2: Headers Key 列下拉自动补全 Cell(可编辑 ComboBox) */
+    /** Headers Key 列下拉自动补全 Cell(可编辑 ComboBox) */
     private TableCell<KeyValueRow, String> createHeaderKeyCell() {
         return new TableCell<>() {
             private ComboBox<String> comboBox;
@@ -2142,7 +2205,7 @@ public class RequestBuilderView implements RequestSelectionListener {
         };
     }
 
-    /** Fix 6: form-data Type 列下拉 Cell(text / file) */
+    /** form-data Type 列下拉 Cell(text / file) */
     private TableCell<FormDataRow, String> createFormDataTypeCell() {
         return new TableCell<>() {
             private ComboBox<String> comboBox;
@@ -2195,7 +2258,7 @@ public class RequestBuilderView implements RequestSelectionListener {
     }
 
     /**
-     * Fix 6: form-data Value 列 Cell。
+     * form-data Value 列 Cell。
      * <p>
      * type=text 时为可编辑文本框(失焦确认);<br>
      * type=file 时显示文件名,双击打开文件选择器,选中后读取 Base64 存储。
@@ -2315,7 +2378,8 @@ public class RequestBuilderView implements RequestSelectionListener {
     /**
      * form-data 行数据。
      * <p>
-     * Fix 6: 新增 fileContent(Base64)与 fileName 字段,文件类型时存储文件内容与文件名。
+     * file 类型时, fileContent 存储 Base64 编码的文件内容, fileName 存储文件名(不含路径),
+     * mimeType 存储 MIME 类型(留空时按 application/octet-stream 处理)。
      */
     public static class FormDataRow {
         private final SimpleStringProperty key = new SimpleStringProperty("");
@@ -2325,6 +2389,8 @@ public class RequestBuilderView implements RequestSelectionListener {
         private final SimpleStringProperty fileContent = new SimpleStringProperty("");
         /** file 类型时的文件名(不含路径,用于显示) */
         private final SimpleStringProperty fileName = new SimpleStringProperty("");
+        /** file 类型时的 MIME 类型(留空按 application/octet-stream 处理) */
+        private final SimpleStringProperty mimeType = new SimpleStringProperty("");
         private final SimpleBooleanProperty enabled = new SimpleBooleanProperty(true);
 
         public FormDataRow(String key, String type, String value, boolean enabled) {
@@ -2353,6 +2419,10 @@ public class RequestBuilderView implements RequestSelectionListener {
         public String getFileName() { return fileName.get(); }
         public void setFileName(String v) { fileName.set(v); }
         public SimpleStringProperty fileNameProperty() { return fileName; }
+
+        public String getMimeType() { return mimeType.get(); }
+        public void setMimeType(String v) { mimeType.set(v); }
+        public SimpleStringProperty mimeTypeProperty() { return mimeType; }
 
         public boolean isEnabled() { return enabled.get(); }
         public void setEnabled(boolean v) { enabled.set(v); }

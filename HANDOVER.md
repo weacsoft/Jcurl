@@ -1,13 +1,13 @@
-# JPostman 项目交接文档
+# Jcurl 项目交接文档(Swing 模块)
 
-> 最后更新: 2026-07-03
-> 项目路径: `d:\0code\ai\JPostman`
+> 最后更新: 2026-11-27(2026-11 依赖升级与 bug 修复)
+> 项目路径: `D:\0code\Java\JCurl`(本文档描述其中的 Swing 模块 `jcurl-swing`,JDK 8 / Win7 兼容;项目另含 core / javafx / plugin-api / plugin-demo 模块)
 
 ---
 
 ## 一、项目定位
 
-JPostman 是一款基于 Java 的轻量级、纯本地、低内存占用的 API 调试工具，对标 Postman 的核心调试功能。数据全部存储在本地 JSON 文件中，天然支持 Git 版本管理。
+Jcurl(Swing 模块)是一款基于 Java 的轻量级、纯本地、低内存占用的 API 调试工具,对标 Postman 的核心调试功能。数据全部存储在本地 JSON 文件中,天然支持 Git 版本管理。
 
 **技术规格书**: 用户提供的《Java 版轻量级 API 客户端功能规格说明书（第二版）》，包含6大功能模块 + 辅助功能 + 排除清单。
 
@@ -15,10 +15,10 @@ JPostman 是一款基于 Java 的轻量级、纯本地、低内存占用的 API 
 
 | 组件 | 选型 | 版本 |
 |------|------|------|
-| GUI 框架 | Swing + FlatLaf | FlatLaf 3.5.1 |
-| 布局管理器 | MigLayout | 11.3 |
+| GUI 框架 | Swing + FlatLaf | FlatLaf 3.8 |
+| 布局管理器 | MigLayout | 11.5.2 |
 | IoC 容器 | SpringBoot (非 Web 模式) | 2.7.18 |
-| HTTP 客户端 | OkHttp | 4.12.0 |
+| HTTP 客户端 | OkHttp | 4.12.1 |
 | JSON 处理 | Jackson + jsr310 | 2.13.5 |
 | 编译目标 | `--release 8` (JRE 8 兼容) | JDK 11 开发 |
 | 构建工具 | Maven | - |
@@ -34,81 +34,96 @@ JPostman 是一款基于 Java 的轻量级、纯本地、低内存占用的 API 
 
 ## 三、项目结构
 
+> 下表为 `jcurl-swing` 模块的源码树(JDK 8 / Win7 兼容)。整个 Jcurl 为多模块 Maven 工程,另含 `jcurl-core`(Spring Boot 3.5 / CLI)、`jcurl-javafx`(JavaFX 25 / JDK 21)、`jcurl-plugin-api`(JDK 8 共享插件 API)、`jcurl-plugin-demo`(示例 JAR 插件)。
+
 ```
-d:\0code\ai\JPostman\
-├── pom.xml
-├── src/
-│   ├── main/
-│   │   ├── java/com/jpostman/
-│   │   │   ├── JPostmanApplication.java          # 启动类
-│   │   │   ├── config/
-│   │   │   │   └── JPostmanConfig.java           # @SpringBootApplication + ObjectMapper Bean
-│   │   │   ├── model/                            # 数据模型 POJO (全部为普通 Java 类，非 JPA)
-│   │   │   │   ├── KeyValue.java                 # 键值对 (key/value/description/enabled)
-│   │   │   │   ├── Variable.java                 # 变量 (增加 secret 字段)
-│   │   │   │   ├── AuthConfig.java               # 认证配置 (none/apikey/bearer/basic)
-│   │   │   │   ├── CollectionItem.java           # 集合树节点抽象基类 (@JsonSubTypes 多态)
-│   │   │   │   ├── FolderNode.java               # 文件夹节点 (递归嵌套)
-│   │   │   │   ├── RequestNode.java              # 请求节点 (完整请求定义)
-│   │   │   │   ├── CollectionFile.java           # 集合文件 (对应一个 .json 文件)
-│   │   │   │   ├── EnvironmentFile.java          # 环境文件 (对应一个 .json 文件)
-│   │   │   │   ├── HistoryRecord.java            # 历史记录
-│   │   │   │   ├── Settings.java                 # 用户设置
-│   │   │   │   ├── LoadTestConfig.java           # 性能测试配置
-│   │   │   │   ├── LoadTestResult.java           # 性能测试结果 (含 MetricPoint 内部类)
-│   │   │   │   └── dto/
-│   │   │   │       ├── RequestConfig.java        # 请求配置 DTO (HttpEngine 输入)
-│   │   │   │       └── ResponseData.java         # 响应数据 DTO (含性能指标)
-│   │   │   ├── service/
-│   │   │   │   ├── CollectionService.java        # 集合 CRUD + 树操作
-│   │   │   │   ├── EnvironmentService.java       # 环境管理 + 变量合并
-│   │   │   │   ├── HistoryService.java           # 历史记录管理
-│   │   │   │   ├── HttpEngineService.java        # HTTP 引擎 (OkHttp + 性能指标 + Cookie)
-│   │   │   │   ├── VariableResolver.java         # 变量解析 (4级作用域 + 动态函数)
-│   │   │   │   ├── CookieService.java            # Cookie 自动管理
-│   │   │   │   ├── LoadTestService.java          # 性能测试引擎
-│   │   │   │   └── store/                        # JSON 文件存储层
-│   │   │   │       ├── CollectionStore.java
-│   │   │   │       ├── EnvironmentStore.java
-│   │   │   │       ├── HistoryStore.java
-│   │   │   │       ├── GlobalVariableStore.java
-│   │   │   │       └── SettingsStore.java
-│   │   │   ├── plugin/                           # 插件系统
-│   │   │   │   ├── JPostmanPlugin.java           # 插件主接口
-│   │   │   │   ├── RequestInterceptor.java       # 请求拦截器扩展点
-│   │   │   │   ├── ResponseProcessor.java        # 响应处理器扩展点
-│   │   │   │   ├── VariableFunction.java         # 变量函数扩展点
-│   │   │   │   ├── PluginInfo.java               # 插件元数据
-│   │   │   │   └── PluginManager.java            # 插件管理器 (SPI + ClassLoader 隔离)
-│   │   │   ├── util/                             # 工具类
-│   │   │   │   ├── CurlParser.java               # cURL 命令解析器
-│   │   │   │   ├── PostmanImporter.java          # Postman v2.1 导入
-│   │   │   │   └── CollectionExporter.java       # 集合导出
-│   │   │   └── ui/
-│   │   │       ├── frame/
-│   │   │       │   └── MainFrame.java            # 主窗口
-│   │   │       ├── panel/
-│   │   │       │   ├── SidebarPanel.java         # 侧边栏 (集合树 + 历史列表)
-│   │   │       │   ├── RequestPanel.java         # 请求构建面板
-│   │   │       │   ├── ResponsePanel.java        # 响应展示面板
-│   │   │       │   ├── KeyValueTablePanel.java   # 键值对表格 (复用组件)
-│   │   │       │   └── FormDataPanel.java        # form-data 专用面板
-│   │   │       └── dialog/
-│   │   │           ├── EnvironmentDialog.java    # 环境管理对话框
-│   │   │           ├── GlobalVariableDialog.java # 全局变量对话框
-│   │   │           ├── PluginManagerDialog.java  # 插件管理对话框
-│   │   │           └── LoadTestDialog.java       # 性能测试对话框
-│   │   └── resources/
-│   │       └── application.yml
-│   └── test/
-│       ├── java/com/jpostman/service/
-│       │   ├── HttpEngineServiceTest.java        # 11个测试
-│       │   └── VariableResolverTest.java         # 14个测试
-│       └── resources/
-│           └── application.yml
+D:\0code\Java\JCurl\
+├── pom.xml                                    # 父 POM(聚合 5 个模块)
+├── jcurl-plugin-api/                          # 共享插件 API (JDK 8, 各模块共用)
+│   └── src/main/java/com/jcurl/
+│       ├── plugin/
+│       │   ├── JcurlPlugin.java               # 插件声明注解
+│       │   ├── ExtensionPoint.java            # 扩展点标记
+│       │   ├── PluginContext.java             # 插件上下文
+│       │   └── extension/                     # 4 个扩展点接口
+│       ├── plugin/model/
+│       │   ├── dto/                           # RequestConfig / ResponseData 等
+│       │   └── component/                     # Header / QueryParam / RequestBody / FormItem / AuthConfig
+│       └── plugin/net/                        # DnsLookup / TcpPing / TelnetClient (纯 JDK 网络工具)
+├── jcurl-core/                                # 核心后端 + curl 兼容 CLI (Spring Boot 3.5)
+│   └── src/main/java/com/jcurl/
+│       ├── cli/                               # CurlArgParser / CliLauncher (含网络工具子命令)
+│       ├── model/                             # HistoryRecord / CollectionFile 等
+│       ├── service/                           # HttpEngineService / CookieService / VariableResolver 等
+│       ├── plugin/                            # PluginManager / JavaSourceCompiler
+│       └── store/                             # JSON 文件存储层
+├── jcurl-javafx/                              # 现代 GUI (JavaFX 25, JDK 21, Win11)
+│   └── src/main/java/com/jcurl/
+│       ├── JcurlApplication.java
+│       └── ui/                                # MainView / RequestBuilderView / NetworkToolsView 等
+├── jcurl-swing/                               # 旧版 GUI (Swing, JDK 8, Win7 兼容) ← 本交接文档主体
+│   └── src/main/java/com/jcurl/
+│       ├── JcurlApplication.java              # 启动类
+│       ├── config/
+│       │   └── JcurlConfig.java               # @SpringBootApplication + ObjectMapper Bean
+│       ├── model/
+│       │   ├── KeyValue.java                  # 键值对 (key/value/description/enabled)
+│       │   ├── Variable.java                  # 变量 (增加 secret 字段)
+│       │   ├── AuthConfig.java                # 认证配置 (none/apikey/bearer/basic)
+│       │   ├── CollectionItem.java            # 集合树节点抽象基类 (@JsonSubTypes 多态)
+│       │   ├── FolderNode.java                # 文件夹节点 (递归嵌套)
+│       │   ├── RequestNode.java               # 请求节点 (完整请求定义)
+│       │   ├── CollectionFile.java            # 集合文件 (对应一个 .json)
+│       │   ├── EnvironmentFile.java           # 环境文件 (对应一个 .json)
+│       │   ├── HistoryRecord.java             # 历史记录
+│       │   ├── Settings.java                  # 用户设置
+│       │   ├── LoadTestConfig.java            # 性能测试配置
+│       │   ├── LoadTestResult.java            # 性能测试结果 (含 MetricPoint 内部类)
+│       │   └── dto/
+│       │       ├── RequestConfig.java         # 请求配置 DTO (HttpEngine 输入)
+│       │       └── ResponseData.java          # 响应数据 DTO (含性能指标)
+│       ├── service/
+│       │   ├── CollectionService.java         # 集合 CRUD + 树操作
+│       │   ├── EnvironmentService.java        # 环境管理 + 变量合并
+│       │   ├── HistoryService.java            # 历史记录管理
+│       │   ├── HttpEngineService.java         # HTTP 引擎 (OkHttp + 性能指标 + Cookie)
+│       │   ├── VariableResolver.java          # 变量解析 (4级作用域 + 动态函数)
+│       │   ├── CookieService.java             # Cookie 自动管理
+│       │   ├── DefaultHeaderProvider.java     # 自动请求头 (Content-Type 推导)
+│       │   ├── LoadTestService.java           # 性能测试引擎
+│       │   └── store/                         # JSON 文件存储层
+│       │       ├── CollectionStore.java
+│       │       ├── EnvironmentStore.java
+│       │       ├── HistoryStore.java
+│       │       ├── GlobalVariableStore.java
+│       │       └── SettingsStore.java
+│       ├── plugin/
+│       │   ├── PluginManager.java             # 插件管理器 (类扫描 + ClassLoader 隔离)
+│       │   └── SwingPluginContext.java        # Swing 侧插件上下文实现
+│       ├── util/
+│       │   ├── CurlParser.java                # cURL 命令解析器
+│       │   ├── PostmanImporter.java           # Postman v2.1 导入
+│       │   └── CollectionExporter.java        # 集合导出
+│       └── ui/
+│           ├── frame/
+│           │   └── MainFrame.java             # 主窗口 (工具菜单含 网络工具)
+│           ├── panel/
+│           │   ├── SidebarPanel.java          # 侧边栏 (集合树 + 历史列表)
+│           │   ├── RequestPanel.java          # 请求构建面板 (含 自动重定向/跳过证书校验)
+│           │   ├── ResponsePanel.java         # 响应展示面板
+│           │   ├── KeyValueTablePanel.java    # 键值对表格 (复用组件)
+│           │   └── FormDataPanel.java         # form-data 专用面板 (Text/File + MIME)
+│           └── dialog/
+│               ├── EnvironmentDialog.java     # 环境管理对话框
+│               ├── GlobalVariableDialog.java  # 全局变量对话框
+│               ├── CookieManagerDialog.java   # Cookie 管理对话框
+│               ├── PluginManagerDialog.java   # 插件管理对话框
+│               ├── LoadTestDialog.java        # 性能测试对话框
+│               └── NetToolsDialog.java        # 网络工具对话框 (DNS/TCP探测/Telnet)
+└── jcurl-plugin-demo/                         # 示例 JAR 插件 (JDK 8)
 ```
 
-**源文件统计**: 47 个 Java 文件 (main) + 2 个 Java 文件 (test)
+**源文件统计**(jcurl-swing): 47 个 Java 文件 (main) + 2 个 Java 文件 (test)
 
 ## 四、数据存储
 
@@ -128,7 +143,7 @@ d:\0code\ai\JPostman\
 ```
 
 ### JSON 序列化
-- ObjectMapper Bean 在 `JPostmanConfig` 中配置: `INDENT_OUTPUT` + `FAIL_ON_UNKNOWN_PROPERTIES=false` + `JavaTimeModule`
+- ObjectMapper Bean 在 `JcurlConfig` 中配置: `INDENT_OUTPUT` + `FAIL_ON_UNKNOWN_PROPERTIES=false` + `JavaTimeModule`
 - `CollectionItem` 使用 Jackson 多态序列化: `@JsonTypeInfo(property="type")` + `@JsonSubTypes({folder, request})`
 - 文件名安全化: `[^a-zA-Z0-9\u4e00-\u9fa5]` 替换为 `_` (保留字母、数字、汉字)
 
@@ -172,7 +187,7 @@ CollectionFile (集合)
 
 ### 5.3 HTTP 引擎 (HttpEngineService)
 
-- 使用 OkHttp 4.12.0，SSL trust-all
+- 使用 OkHttp 4.12.1；默认执行 TLS 证书验证，`insecure` 配置开启后信任所有证书（对应 curl -k）
 - **性能指标**: 通过 EventListener 捕获 DNS时间、TCP连接时间、TTFB
 - **请求取消**: `volatile Call currentCall` + `cancelCurrentRequest()`
 - **Cookie 自动管理**: 请求前自动添加 Cookie 头，响应后自动存储 Set-Cookie
@@ -182,7 +197,7 @@ CollectionFile (集合)
 
 ### 5.4 插件系统
 
-- **发现机制**: Java SPI (`ServiceLoader.load(JPostmanPlugin.class, classLoader)`)
+- **发现机制**: 类扫描 — 在插件目录中查找带 `@JcurlPlugin` 注解且实现扩展点接口的类(不使用 ServiceLoader SPI)
 - **类隔离**: 每个 JAR 使用独立 `URLClassLoader`
 - **扩展点**:
   - `RequestInterceptor` — 请求发送前修改请求
@@ -234,15 +249,15 @@ mvn clean test
 ### 启动
 ```
 mvn spring-boot:run
-→ Started JPostmanApplication in ~2.1 seconds (冷启动 < 3秒，达标)
+→ Started JcurlApplication in ~2.1 seconds (冷启动 < 3秒，达标)
 → 无异常
 ```
 
 ### 打包
 ```
 mvn package
-→ target/jpostman-0.1.0-SNAPSHOT.jar
-→ java -jar target/jpostman-0.1.0-SNAPSHOT.jar
+→ target/jcurl-swing-0.1.0-SNAPSHOT.jar
+→ java -jar target/jcurl-swing-0.1.0-SNAPSHOT.jar
 ```
 
 ## 八、已实现 vs 待实现
@@ -301,25 +316,27 @@ mvn package
 - ❌ 自动化功能测试 (Test Runner/断言驱动功能测试)
 - ❌ Mock Server
 - ❌ 多人协作/实时同步/权限管理
-- ❌ 命令行 CLI 工具 (性能测试 CLI 暂不实现)
+- ❌ 命令行 CLI 工具 — 已在 `jcurl-core` 模块以 curl 兼容 CLI 实现(含 nslookup/ping/tcping/telnet 网络诊断子命令)
 - ❌ 数据库直连
 - ❌ 代理抓包
 
 ## 十二、快速验证命令
 
 ```powershell
-# 编译
-cd d:\0code\ai\JPostman; mvn clean compile
+# 编译(Swing 模块)
+cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am clean compile
 
-# 测试
-cd d:\0code\ai\JPostman; mvn test
+# 测试(Swing 模块)
+cd D:\0code\Java\JCurl; mvn -pl jcurl-swing test
 
-# 启动
-cd d:\0code\ai\JPostman; mvn spring-boot:run
+# 启动(Swing 模块)
+cd D:\0code\Java\JCurl; mvn -pl jcurl-swing spring-boot:run
 
-# 打包
-cd d:\0code\ai\JPostman; mvn package
+# 打包(Swing 模块)
+cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am package
 
 # 检查编译错误
-cd d:\0code\ai\JPostman; mvn compile 2>&1 | Select-String "ERROR"
+cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am compile 2>&1 | Select-String "ERROR"
+
+# 注: 构建 jcurl-javafx 模块需 JDK 23+(JavaFX 25 的 class 版本要求),其余模块 JDK 21 即可
 ```

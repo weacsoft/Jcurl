@@ -51,6 +51,8 @@ public class ResponseData {
 
     /** 请求 URL (含 query), 供响应面板推导 <base href> 以渲染 HTML 中的相对资源 */
     private String requestUrl;
+    /** 最终 URL (跟随重定向后; 未跟随时为 null) */
+    private String finalUrl;
 
     public ResponseData() {
     }
@@ -164,5 +166,13 @@ public class ResponseData {
 
     public void setRequestUrl(String requestUrl) {
         this.requestUrl = requestUrl;
+    }
+
+    public String getFinalUrl() {
+        return finalUrl;
+    }
+
+    public void setFinalUrl(String finalUrl) {
+        this.finalUrl = finalUrl;
     }
 }

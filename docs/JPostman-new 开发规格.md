@@ -1,125 +1,141 @@
-# JPostman-new 开发规格
+# Jcurl 开发规格(JavaFX 版)
 
-本文档供实现 JPostman-new (JavaFX 界面版) 的开发者使用。JPostman 当前版本基于 Swing,兼容 Windows 7;JPostman-new 将采用 JavaFX + JDK 17,提供更现代的交互体验 (多选项卡、拖拽排序、CSS 主题等),核心逻辑完全复用现有 JPostman-core,不重复造轮子。
+> 本文档最初于 2026-07 以 "JPostman-new" 之名编写;2026-11 项目更名为 Jcurl 并完成架构调整,本文档已同步更新为实际实现。
+
+本文档供 Jcurl 的 JavaFX 界面版(模块 `jcurl-javafx`)开发者使用。Jcurl 另有 Swing 界面版(模块 `jcurl-swing`,兼容 Windows 7 / JDK 8)。JavaFX 版采用 JavaFX 25 + JDK 21,提供更现代的交互体验(多选项卡、拖拽排序、CSS 主题等);核心 HTTP 引擎、存储与插件逻辑由 `jcurl-core` 模块提供,JavaFX 层只负责界面,不重复造轮子。
 
 ## 1. 项目定位
 
-| 维度 | JPostman (当前版) | JPostman-new |
-|------|-------------------|--------------|
-| 界面技术 | Swing + FlatLaf | JavaFX 17+ |
-| JDK | JRE 8 / 11 / 17 均可 | JDK 17+ |
+| 维度 | Swing 版 (jcurl-swing) | JavaFX 版 (jcurl-javafx) |
+|------|------------------------|--------------------------|
+| 界面技术 | Swing + FlatLaf 3.8 | JavaFX 25 |
+| JDK | JDK 8 | JDK 21(构建需 JDK 23+) |
 | 目标系统 | Windows 7 / Server 2012+ | Windows 10/11 / Linux / macOS |
-| 核心逻辑 | 共享 jpostman-core 模块 | 共享 jpostman-core 模块 |
-| 选项卡 | 不支持 (单请求模式) | 支持 (TabPane, 可关闭、可拖拽) |
-| 拖拽排序 | 不支持 | 支持 (集合树、选项卡) |
-| 主题 | FlatLaf 内置 | CSS 自定义 |
+| Spring Boot | 2.7.18 | 3.5.16 |
+| 核心逻辑 | 自带 `service/`、`model/` 副本(JDK 8 兼容) | 依赖 `jcurl-core` 模块 |
+| 选项卡 | 不支持(单请求模式) | 支持(TabPane, 可关闭、可拖拽) |
+| 拖拽排序 | 不支持 | 支持(集合树、选项卡) |
+| 主题 | FlatLaf 内置 | CSS 自定义(dark.css) |
 
 ## 2. 架构方案: Maven 多模块
 
 ```
-jpostman/                          (Git 仓库根目录)
-├── pom.xml                        (父 POM, 聚合 + 公共依赖管理)
-├── jpostman-core/                 (核心模块, 零 UI 依赖)
-│   ├── pom.xml
-│   └── src/main/java/com/jpostman/
-│       ├── service/               HttpEngineService, CookieService, PluginManager,
-│       │                          DefaultHeaderProvider, EnvironmentService,
-│       │                          VariableResolver, HistoryService, CollectionService
-│       ├── model/                 RequestConfig, ResponseData, AuthConfig, KeyValue,
-│       │                          RequestNode, CollectionFile, Variable, HistoryRecord...
-│       ├── model/dto/             RequestConfig, ResponseData
-│       ├── plugin/                JPostmanPlugin, RequestInterceptor, ResponseProcessor,
-│       │                          VariableFunction, PluginInfo, PluginManager
-│       ├── config/                JPostmanConfig
-│       └── service/store/         JSON 文件持久化 (HistoryStore, GlobalVariableStore,
-│                                  CollectionStore, SettingsStore)
-├── jpostman-ui-swing/             (Swing 界面, 即当前版本)
-│   ├── pom.xml                    依赖 jpostman-core
-│   └── src/main/java/com/jpostman/ui/
-├── jpostman-ui-javafx/            (JavaFX 界面, 即 JPostman-new)
-│   ├── pom.xml                    依赖 jpostman-core
-│   └── src/main/java/com/jpostman/ui/javafx/
-└── jpostman-app/                  (启动器)
-    ├── pom.xml
-    └── src/main/java/com/jpostman/
-        ├── JPostmanApplicationSwing.java   (Win7 启动入口)
-        └── JPostmanApplicationJavaFX.java  (Win11 启动入口)
+JCurl/(Git 仓库根目录,D:\0code\Java\JCurl)
+├── pom.xml                     (父 POM: 聚合 5 模块, groupId=com.jcurl, version=0.1.0-SNAPSHOT)
+├── jcurl-plugin-api/          (共享插件 API, JDK 8, 所有模块依赖)
+│   └── src/main/java/com/jcurl/plugin/
+│       ├── JcurlPlugin.java  ExtensionPoint.java  PluginContext.java
+│       ├── extension/        (RequestInterceptor / ResponseProcessor / VariableFunction ...)
+│       ├── model/dto/        (RequestConfig / ResponseData / TimingMetrics)
+│       ├── model/component/  (Header / QueryParam / RequestBody / FormItem / AuthConfig)
+│       └── net/              (DnsLookup / TcpPing / TelnetClient — 纯 JDK 网络工具)
+├── jcurl-core/               (核心后端 + curl 兼容 CLI, Spring Boot 3.5 / JDK 21)
+│   └── src/main/java/com/jcurl/
+│       ├── cli/              (CurlArgParser / CliLauncher — 含 nslookup/ping/tcping/telnet)
+│       ├── service/          (HttpEngineService / CookieService / VariableResolver /
+│       │                      EnvironmentService / CollectionService / HistoryService ...)
+│       ├── model/  config/  store/  plugin/  perf/  http/
+│       └── AppConfig.java    (@SpringBootApplication, scanBasePackages=com.jcurl)
+├── jcurl-swing/              (Swing 界面, JDK 8 / Win7 兼容, Spring Boot 2.7.18)
+│   └── src/main/java/com/jcurl/
+│       ├── JcurlApplication.java  config/JcurlConfig.java
+│       ├── model/  service/(含自有 HttpEngineService 副本)  store/  plugin/  util/
+│       └── ui/                 (frame/MainFrame + panel/ + dialog/ 含 NetToolsDialog)
+├── jcurl-javafx/             (JavaFX 界面, JavaFX 25 / JDK 21, Spring Boot 3.5.16) ← 本文档主体
+│   └── src/main/java/com/jcurl/
+│       ├── JcurlApplication.java   Launcher.java   config/AppConfig.java
+│       └── ui/                   (MainView / RequestBuilderView / ResponseView /
+│                                CollectionTreeView / HistoryView / NetworkToolsView ...)
+└── jcurl-plugin-demo/          (示例 JAR 插件, JDK 8)
 ```
 
 ### 2.1 模块依赖关系
 
 ```
-jpostman-ui-swing  ──→  jpostman-core  ←──  jpostman-ui-javafx
-jpostman-app       ──→  jpostman-ui-swing   (Win7 打包)
-jpostman-app       ──→  jpostman-ui-javafx  (Win11 打包)
+jcurl-swing  ──→  jcurl-plugin-api
+jcurl-core   ──→  jcurl-plugin-api
+jcurl-javafx ──→  jcurl-core ──→  jcurl-plugin-api
+jcurl-plugin-demo ──→  jcurl-plugin-api
 ```
+
+各 UI 模块各自启动独立的 Spring 容器,不存在共享上下文(见 §2.3)。
 
 ### 2.2 核心层约束
 
-jpostman-core 的 `service`、`model`、`config`、`plugin` 包零 `javax.swing`/`java.awt`/`javafx` 依赖。当前代码已满足此约束 (已验证零 UI 导入)。JavaFX 版只需调用 core 层的 Service Bean,不需要修改任何核心逻辑。
+`jcurl-core` 的 `service`、`model`、`store`、`plugin`、`config`、`cli` 包零 `javax.swing` / `java.awt` / `javafx` 依赖(UI 无关)。JavaFX 版只需调用 core 层的 Service Bean,不需要修改任何核心逻辑。
 
-### 2.3 Spring 上下文共享
+注意:`jcurl-swing` 为保持 JDK 8 兼容,自带一份 `service/`、`model/` 代码副本(与 core 同源但独立编译),不依赖 `jcurl-core`;两者的共享部分通过 `jcurl-plugin-api` 对齐(请求 DTO / 插件 API / 网络工具)。
 
-两个 UI 版共享同一个 SpringBoot 2.7 上下文。core 层的 Service 全部用 `@Service`/`@Component` 注册,启动时通过 `@ComponentScan("com.jpostman")` 扫描。UI 层的组件也注册为 Spring Bean,通过构造注入获取 Service。
+### 2.3 Spring 上下文
 
-JPostman-new 启动时:
+两个 UI 版**各自启动独立的 Spring 容器,不共享上下文**:
+
+- Swing 版:`jcurl-swing` 的 `JcurlApplication.main()` 用 `SpringApplicationBuilder(JcurlConfig.class)` 启动 Spring Boot 2.7.18 容器(非 Web、非 headless),在 EDT 中取 `MainFrame` Bean 显示窗口。
+- JavaFX 版:`jcurl-javafx` 的 `JcurlApplication.main()` 用 `SpringApplicationBuilder(AppConfig.class)` 启动 Spring Boot 3.5.16 容器,再 `launch()` 启动 JavaFX;`start()` 从容器取 `MainView` Bean,`stop()` 释放视图资源并关闭容器。
+
+core 层的 Service 全部用 `@Service` / `@Component` 注册,启动时通过 `@ComponentScan("com.jcurl")` 扫描。JavaFX 版启动代码示例:
 
 ```java
-@SpringBootApplication
-public class JPostmanApplicationJavaFX extends Application {
+public class JcurlApplication extends Application {
+    private static ConfigurableApplicationContext springContext;
+    private MainView mainView;
 
-    private ConfigurableApplicationContext springContext;
-
-    @Override
-    public void init() throws Exception {
-        springContext = new SpringApplicationBuilder(JPostmanApplicationJavaFX.class)
+    public static void main(String[] args) {
+        // 1. 启动 SpringBoot 容器 (非 Web 模式, 非 headless 以支持 JavaFX GUI)
+        springContext = new SpringApplicationBuilder(AppConfig.class)
+                .web(WebApplicationType.NONE)
                 .headless(false)
-                .run();
+                .run(args);
+        // 2. 启动 JavaFX (阻塞, 直到所有窗口关闭)
+        launch(args);
     }
 
     @Override
-    public void start(Stage primaryStage) {
-        MainJavaFxView mainView = springContext.getBean(MainJavaFxView.class);
-        mainView.show(primaryStage);
+    public void start(Stage stage) {
+        // 3. 从 Spring 容器获取主视图 (已注入所需 Service)
+        mainView = springContext.getBean(MainView.class);
+        // 构建 BorderPane 根 + Scene + dark.css, 显示窗口, 调 mainView.initialize()
     }
 
     @Override
     public void stop() {
-        springContext.close();
-    }
-
-    public static void main(String[] args) {
-        launch(args);
+        // 4. 窗口关闭时释放视图资源 (WebView 引擎 / 网络工具会话) 并优雅关闭 SpringBoot 容器
+        if (mainView != null) mainView.dispose();
+        if (springContext != null) springContext.close();
     }
 }
 ```
 
 ## 3. 核心层服务接口规范
 
-以下为 jpostman-core 中所有 Service 的公开方法签名。JavaFX UI 层通过 Spring 注入这些 Service,直接调用。
+以下为 `jcurl-core` 中各 Service 的公开方法签名。JavaFX UI 层通过 Spring 注入这些 Service,直接调用。
 
 ### 3.1 HttpEngineService — HTTP 请求执行
 
 ```java
 @Service
 public class HttpEngineService {
-    // 执行请求, 返回响应数据 (含状态码/响应头/响应体/性能指标)
-    ResponseData execute(RequestConfig config);
-    ResponseData execute(RequestConfig config, AuthConfig auth);
-    ResponseData execute(RequestConfig config, AuthConfig auth, String collectionId);
+    // 同步执行, 返回响应数据 (含状态码/响应头/响应体/性能指标/finalUrl)
+    ResponseData execute(RequestConfig config, String executionId);
+    // 异步执行 (CompletableFuture)
+    CompletableFuture<ResponseData> executeAsync(RequestConfig config, String executionId);
 }
 ```
 
+> 注:`jcurl-swing` 的 `HttpEngineService` 因 JDK 8 兼容,签名略有差异(`ResponseData execute(RequestConfig config)`),行为一致。
+
 `execute` 内部行为:
-- 合并默认头 (DefaultHeaderProvider): 5 个静态头 (Accept, User-Agent, Accept-Encoding, Accept-Language, Cache-Control) + body 推导的 Content-Type; 用户同名头覆盖默认头
+- 合并默认头(DefaultHeaderProvider): 5 个静态头(Accept, User-Agent, Accept-Encoding, Accept-Language, Cache-Control)+ body 推导的 Content-Type; 用户同名头覆盖默认头
 - 认证头处理: Basic/Bearer/APIKey, 用户手动设置同名头时不覆盖
 - Cookie 自动管理: 从 CookieService 取当前集合的 Cookie 附带; 响应 Set-Cookie 自动存储
-- 重定向控制: `config.isFollowRedirects()` (默认 true)
-- GET/HEAD 带 body: 通过反射绕过 OkHttp 限制
+- 重定向控制: `config.isFollowRedirects()`(**默认 false**,对应 curl 不带 `-L`;勾选/`-L` 才跟随)
+- TLS:**默认执行证书验证**;`config.isInsecure()`(对应 curl `-k`)开启后信任所有证书
+- 超时: 按请求 `connectTimeoutMs` / `readTimeoutMs` / `callTimeoutMs`(整体超时,对应 curl `--max-time`)覆盖;`--resolve` 自定义 DNS 通过 OkHttp `Dns` 注入
+- GET/HEAD 带 body: 不通过反射绕过 — 发送时**丢弃 body 并记录 warn 日志**(符合 HTTP 语义)
 - gzip/deflate 响应自动解压
 - 插件拦截器链: RequestInterceptor → 发送 → ResponseProcessor
-- 性能采集: DNS/TCP/TTFB/总时间, 存入 ResponseData
-- 记录历史: 调用 HistoryService.record()
+- 性能采集: DNS/TCP/TTFB/总时间, 存入 `ResponseData.timing`; 重定向后的最终 URL 存入 `ResponseData.finalUrl`(供 `%{url_effective}`)
+- 记录历史: 调用 `HistoryService.record()`
 
 ### 3.2 DefaultHeaderProvider — 默认头计算与合并
 
@@ -294,7 +310,6 @@ CollectionItem 是接口,实现类:
 ```java
 @Service
 public class HistoryService {
-    HistoryRecord record(String requestName, RequestConfig config, ResponseData response);
     HistoryRecord record(RequestConfig config, ResponseData response);
     List<HistoryRecord> getAllHistory();
     List<HistoryRecord> search(String keyword, String method);
@@ -303,23 +318,34 @@ public class HistoryService {
 }
 ```
 
-HistoryRecord 模型:
+HistoryRecord 模型(请求快照 + 响应摘要,含 2026-11 新增的请求配置字段):
 ```java
 public class HistoryRecord {
     String id;
-    String requestName;
+    String name;                  // 请求名称
     String method;
     String url;
-    List<KeyValue> requestHeaders;
-    String requestBody;
-    String bodyType;
+    List<QueryParam> params;
+    List<Header> headers;
+    RequestBody body;
+    AuthConfig auth;
+    // 请求配置快照 (2026-11 新增, 供"重新发送"还原):
+    boolean followRedirects;      // 默认 false
+    boolean insecure;             // curl -k
+    Integer connectTimeoutMs;
+    Integer readTimeoutMs;
+    Integer callTimeoutMs;
+    String resolve;               // host:port:address
+    // 响应:
     int statusCode;
     String statusText;
-    List<KeyValue> responseHeaders;
-    String responseBody;
-    long responseTime;     // 毫秒
-    long responseSize;     // 字节
-    long timestamp;        // 记录时间戳
+    List<Header> responseHeaders;
+    String responseBody;          // 超长截断 (默认 1MB)
+    String responseContentType;
+    long responseSize;            // 字节
+    long responseTime;            // 毫秒
+    long ttfb;
+    LocalDateTime timestamp;
 }
 ```
 
@@ -371,41 +397,56 @@ public class PluginInfo {
 
 ## 4. 数据模型定义
 
-### 4.1 RequestConfig (请求配置 DTO)
+### 4.1 RequestConfig(请求配置 DTO,位于 `jcurl-plugin-api`)
 
 ```java
 public class RequestConfig {
-    String method = "GET";              // GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS
+    String method = "GET";             // GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS
     String url;
-    List<KeyValue> params;              // URL 查询参数
-    List<KeyValue> headers;             // 用户自定义头 (不含默认头)
-    String bodyType = "none";           // none/form-data/urlencoded/raw/binary
-    String bodyContent;                 // body 内容 (raw=文本, form-data=JSON, binary=文件路径)
-    String rawContentType;              // raw 模式下的 Content-Type
-    AuthConfig auth = new AuthConfig();
-    boolean followRedirects = true;     // 自动重定向 (默认 true)
+    List<QueryParam> params;            // URL 查询参数
+    List<Header> headers;               // 用户自定义头 (不含默认头)
+    RequestBody body = new RequestBody("none");  // none/form-data/urlencoded/raw/binary
+    AuthConfig auth = AuthConfig.none();
+    boolean includeCookies = true;
+    boolean followRedirects = false;     // 自动重定向 (默认 false, 对应 curl 不带 -L)
+    boolean insecure = false;            // 信任所有证书 (对应 curl -k)
+    Integer connectTimeoutMs;            // 连接超时 (ms)
+    Integer readTimeoutMs;               // 读取超时 (ms)
+    Integer callTimeoutMs;               // 整体超时 (ms, 对应 curl --max-time)
+    String resolve;                      // 自定义 DNS: host:port:address (IPv6 地址用 [::1] 括号)
 }
 ```
 
-### 4.2 ResponseData (响应数据 DTO)
+RequestBody(请求体):
+```java
+public class RequestBody {
+    String type = "none";        // none/form-data/urlencoded/raw/binary
+    String content;              // raw 文本 / urlencoded 文本
+    String rawType = "json";     // raw 模式格式 (json/xml/html/text/javascript)
+    String rawContentType;       // 完整 Content-Type (如 application/json; charset=utf-8, 留空按 rawType 推导)
+    List<FormItem> formItems;    // form-data 项 (key/value/type/filePath/fileContent/fileName/mimeType)
+    String filePath;             // binary: 文件路径
+    String fileContent;          // binary/form-data 文件: base64 内容 (与 filePath 二选一)
+    String fileName;
+}
+```
+
+### 4.2 ResponseData(响应数据 DTO,位于 `jcurl-plugin-api`)
 
 ```java
 public class ResponseData {
-    boolean success;
     int statusCode;
     String statusText;
-    Map<String, String> responseHeaders;
-    String responseBody;
-    byte[] responseBytes;               // 原始字节 (用于图片预览)
-    long responseSize;
-    long responseTime;                  // 毫秒
-    String errorMessage;                // 网络错误时非 null
-    String requestUrl;                  // 请求 URL (供 HTML <base href> 注入)
-    // 性能指标
-    long dnsTime;                       // DNS 解析时间
-    long connectTime;                   // TCP 连接时间
-    long ttfbTime;                      // 首字节时间
-    long totalTime;                     // 总时间
+    String protocol;              // HTTP/1.1 等
+    String finalUrl;              // 重定向后的最终 URL (供 %{url_effective})
+    List<Header> headers;
+    String body;
+    String contentType;
+    long size;                    // 字节
+    TimingMetrics timing;         // dnsTime / connectTime / ttfbTime / totalTime
+    boolean cancelled;
+    String error;                 // 网络错误时非 null
+    String binaryBase64;          // 二进制响应 (图片预览等)
 }
 ```
 
@@ -455,9 +496,9 @@ public class KeyValue {
 | raw | 文本编辑器 + Content-Type 下拉 (Raw/JSON/XML/HTML/Text/JavaScript); "格式化"按钮格式化 JSON/XML |
 | binary | 文件路径输入 + 浏览按钮 |
 | Auth 面板 | 4 种: none/basic/bearer/apikey; apikey 的 in 可选 header/query; 输入内容时实时刷新默认头展示 |
-| 自动重定向 | 复选框 (默认勾选), 取消后返回 301/302 原始响应 |
-| GET 带 body | 允许 GET/HEAD 携带 body (通过反射绕过 OkHttp 限制) |
-| 发送按钮 | 点击后在后台线程执行, 按钮禁用 + 进度提示; 发送完成后展示响应 |
+| 自动重定向 | 复选框(**默认不勾选**), 勾选后跟随 301/302; 取消则返回原始重定向响应 |
+| GET/HEAD 带 body | 允许输入 body 但发送时丢弃并记录 warn 日志(符合 HTTP 语义, 不再反射绕过 OkHttp) |
+| 发送按钮 | 点击后在后台线程执行, 按钮禁用 + 进度提示; 发送完成后展示响应; 支持 跳过证书校验(-k) 勾选 |
 
 ### 5.2 默认头管理
 
@@ -465,7 +506,7 @@ public class KeyValue {
 
 - 5 个静态默认头 (始终自动发送):
   - `Accept: */*`
-  - `User-Agent: JPostman/0.1`
+  - `User-Agent: Jcurl/0.1`
   - `Accept-Encoding: gzip, deflate`
   - `Accept-Language: zh-CN,zh;q=0.9`
   - `Cache-Control: no-cache`
@@ -493,7 +534,7 @@ public class KeyValue {
 | 重命名 | 集合/文件夹/请求均可 |
 | 删除 | 集合删除会级联删除所有子项; 确认对话框 |
 | 复制 | 深拷贝, 重新生成 ID, 名称追加 "(副本)" |
-| 拖拽排序 | JPostman-new 应支持拖拽调整节点顺序和层级 |
+| 拖拽排序 | Jcurl JavaFX 版应支持拖拽调整节点顺序和层级 |
 | 集合配置 | 集合级 Base URL、默认头、变量、认证 (在集合属性面板编辑) |
 
 选中请求时加载到请求构建区; 选中集合时切换 Cookie 上下文 (`cookieService.setCurrentCollection(collectionId)`)。
@@ -546,14 +587,14 @@ public class KeyValue {
 | HTML | 预览 (注入 `<base href>`) + 源码切换 + "在浏览器中打开" |
 | Image | 图片预览 (从响应字节渲染) |
 | 复制 | 一键复制响应体到剪贴板 |
-| 选项卡 | JPostman-new 应支持多请求选项卡, 每个选项卡独立展示请求+响应 |
+| 选项卡 | Jcurl JavaFX 版应支持多请求选项卡, 每个选项卡独立展示请求+响应 |
 
 ### 5.9 插件系统
 
 | 功能 | 说明 |
 |------|------|
-| 插件接口 | `JPostmanPlugin` (基础) + `RequestInterceptor` / `ResponseProcessor` / `VariableFunction` (可选扩展) |
-| 加载方式 | SPI (ServiceLoader), 每个 JAR 独立 ClassLoader |
+| 插件接口 | `JcurlPlugin`(基础)+ `RequestInterceptor` / `ResponseProcessor` / `VariableFunction`(可选扩展) |
+| 加载方式 | 类扫描(查找 `@JcurlPlugin` 注解且实现扩展点接口的类, 不使用 ServiceLoader SPI), 每个 JAR 独立 ClassLoader |
 | 安装 | 文件选择器选 .jar, 后台线程加载 (SwingWorker/Task), 进度提示 |
 | 卸载 | 选中插件确认后卸载, 后台线程执行 |
 | 管理界面 | 表格: 名称/版本/状态/描述/ID/文件路径 + 右键卸载 |
@@ -565,7 +606,7 @@ public class KeyValue {
 | 配置 | 并发数、请求次数、间隔 |
 | 执行 | 后台线程池并发执行, 实时显示进度 |
 | 结果 | 总请求数、成功/失败数、平均/最小/最大响应时间、QPS |
-| 导出 | JPostman-new 可增加 HTML/CSV 报告导出 |
+| 导出 | Jcurl JavaFX 版可增加 HTML/CSV 报告导出 |
 
 ### 5.11 主题与设置
 
@@ -577,7 +618,7 @@ public class KeyValue {
 
 ## 6. UI 层需要实现的内容
 
-JPostman-new (JavaFX) 需要实现的 UI 组件, 对应 Swing 版的每个 Panel/Dialog:
+Jcurl JavaFX 版需要实现的 UI 组件, 对应 Swing 版的每个 Panel/Dialog:
 
 ### 6.1 主界面布局
 
@@ -603,19 +644,16 @@ JPostman-new (JavaFX) 需要实现的 UI 组件, 对应 Swing 版的每个 Panel
 
 | JavaFX 组件 | 对应 Swing 组件 | 说明 |
 |-------------|----------------|------|
-| MainJavaFxView | MainFrame | 主窗口, BorderPane 布局 |
-| SidebarView | SidebarPanel | 左侧边栏, TabPane (集合树 + 历史列表) |
+| MainView | MainFrame | 主窗口, BorderPane 布局; 侧栏含 集合树 + 历史列表 + 网络工具 Tab |
 | CollectionTreeView | SidebarPanel 集合树 | TreeView, 支持拖拽排序 |
-| HistoryListView | SidebarPanel 历史列表 | ListView, 搜索框 |
-| RequestView | RequestPanel | 请求构建区 |
-| ResponseView | ResponsePanel | 响应展示区 |
-| KeyValueTableView | KeyValueTablePanel | 键值表格 (TableView) |
-| FormDataView | FormDataPanel | form-data 表格 |
-| EnvironmentDialog | EnvironmentDialog | 环境变量对话框 |
-| GlobalVariableDialog | GlobalVariableDialog | 全局变量对话框 |
+| HistoryView | SidebarPanel 历史列表 | ListView, 搜索框 |
+| RequestBuilderView | RequestPanel | 请求构建区(含 自动重定向 / 跳过证书校验 勾选) |
+| ResponseView | ResponsePanel | 响应展示区(WebView HTML 预览 / 响应头 / 最终 URL) |
+| NetworkToolsView | NetToolsDialog | 网络工具(DNS / TCP 探测 / Telnet) |
+| EnvironmentView | EnvironmentDialog | 环境变量 |
 | CookieManagerDialog | CookieManagerDialog | Cookie 管理对话框 |
 | PluginManagerDialog | PluginManagerDialog | 插件管理对话框 |
-| LoadTestDialog | LoadTestDialog | 性能测试对话框 |
+| PerformanceTestView | LoadTestDialog | 性能测试 |
 
 ### 6.3 JavaFX 版增强功能 (相对 Swing 版)
 
@@ -631,59 +669,42 @@ JPostman-new (JavaFX) 需要实现的 UI 组件, 对应 Swing 版的每个 Panel
 
 ## 7. 打包方式
 
-### 7.1 Win7 版 (Swing)
+两个 UI 版是独立 Maven 模块,各自产出 Spring Boot fat-jar,无需 Profile 切换。
+
+### 7.1 Win7 版(Swing, JDK 8)
 
 ```bash
-mvn -pl jpostman-app -am package -Pswing
-# 产物: jpostman-app/target/jpostman-swing-{version}.jar
-# 运行: java -jar jpostman-swing-{version}.jar (JRE 8+)
+mvn -pl jcurl-swing -am package
+# 产物: jcurl-swing/target/jcurl-swing-0.1.0-SNAPSHOT.jar
+# 运行: java -jar jcurl-swing-0.1.0-SNAPSHOT.jar (JRE 8+)
 ```
 
-### 7.2 Win11 版 (JavaFX)
+### 7.2 Win11 版(JavaFX, JDK 21)
 
 ```bash
-mvn -pl jpostman-app -am package -Pjavafx
-# 产物: jpostman-app/target/jpostman-javafx-{version}.jar
-# 运行: java -jar jpostman-javafx-{version}.jar (JDK 17+)
+# 注: JavaFX 25 的 class 版本要求构建 JDK 23+; 产物为 Java 21 字节码
+mvn -pl jcurl-javafx -am package
+# 产物: jcurl-javafx/target/jcurl-javafx-0.1.0-SNAPSHOT.jar
+# 运行: java -jar jcurl-javafx-0.1.0-SNAPSHOT.jar (JDK 21+)
 ```
 
-### 7.3 Profile 配置 (父 POM)
+### 7.3 CLI(jcurl-core)
 
-```xml
-<profiles>
-    <profile>
-        <id>swing</id>
-        <dependencies>
-            <dependency>
-                <groupId>com.jpostman</groupId>
-                <artifactId>jpostman-ui-swing</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-        </dependencies>
-    </profile>
-    <profile>
-        <id>javafx</id>
-        <dependencies>
-            <dependency>
-                <groupId>com.jpostman</groupId>
-                <artifactId>jpostman-ui-javafx</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-        </dependencies>
-    </profile>
-</profiles>
+```bash
+mvn -pl jcurl-core -am package -DskipTests
+# 产物: jcurl-core/target/jcurl-core-0.1.0-SNAPSHOT-exec.jar(curl 兼容 CLI)
+# 运行: java -jar ...-exec.jar <url> [选项]  |  java -jar ...-exec.jar nslookup|ping|tcping|telnet ...
 ```
 
-## 8. 迁移步骤
+## 8. 迁移步骤(已完成)
 
-从当前单体项目迁移到多模块的推荐步骤:
+原 2026-07 规划"单体 → 多模块"迁移已于 2026-11 完成, 最终结构为 5 个 Maven 模块(见 §2):
 
-1. 创建父 POM, 设置 `<packaging>pom</packaging>` 和 `<modules>`
-2. 创建 `jpostman-core` 模块, 将 `service/`、`model/`、`config/`、`plugin/` 包移入
-3. 创建 `jpostman-ui-swing` 模块, 将 `ui/` 包移入, 依赖 `jpostman-core`
-4. 验证 Swing 版功能不回归 (运行现有测试 + 手动启动)
-5. 创建 `jpostman-ui-javafx` 模块, 由另一个 AI 实现 JavaFX 界面
-6. 创建 `jpostman-app` 启动器, 用 Profile 区分两个版本
-7. 配置 CI 分别打包两个版本
+1. `jcurl-plugin-api` — 抽出的共享插件 API(JDK 8, 含请求 DTO / 网络工具)
+2. `jcurl-core` — 核心后端 + curl 兼容 CLI(Spring Boot 3.5 / JDK 21)
+3. `jcurl-swing` — Swing 界面, 保留独立 `service/`/`model/` 副本(JDK 8 / Win7 兼容, Spring Boot 2.7.18)
+4. `jcurl-javafx` — JavaFX 界面, 依赖 `jcurl-core`(JavaFX 25 / JDK 21, Spring Boot 3.5.16)
+5. `jcurl-plugin-demo` — 示例 JAR 插件
 
-当前代码已满足核心层零 UI 依赖的约束, 迁移时只需调整目录结构和 POM, 无需修改核心逻辑代码。
+说明: 早期规划设想两个 UI 共享同一个 `jpostman-core` + `jpostman-app` 启动器 + Profile 切换。实际落地时, 为保证 Swing 的 JDK 8 兼容(无法依赖 Spring Boot 3.x / JDK 17+ 的 core),让 swing 自带一份 core 代码副本, 共享部分收敛到 `jcurl-plugin-api`。因此没有 `jpostman-app` 聚合启动器, 也没有 Profile。
+

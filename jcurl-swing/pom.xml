@@ -19,9 +19,9 @@
         <java.version>11</java.version>
         <maven.compiler.release>8</maven.compiler.release>
         <spring-boot.version>2.7.18</spring-boot.version>
-        <okhttp.version>4.12.0</okhttp.version>
-        <flatlaf.version>3.5.1</flatlaf.version>
-        <miglayout.version>11.3</miglayout.version>
+        <okhttp.version>4.12.1</okhttp.version>
+        <flatlaf.version>3.8</flatlaf.version>
+        <miglayout.version>11.5.2</miglayout.version>
     </properties>
 
     <dependencyManagement>

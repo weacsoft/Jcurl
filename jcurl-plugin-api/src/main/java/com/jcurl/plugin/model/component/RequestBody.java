@@ -28,6 +28,12 @@ public class RequestBody {
     /** raw 模式下的语言类型: json / xml / html / text */
     private String rawType = "json";
 
+    /**
+     * raw 模式下的完整 Content-Type(如 "application/json; charset=utf-8")。
+     * 非空时优先于 rawType;为空时由 rawType 推导默认媒体类型。
+     */
+    private String rawContentType;
+
     /** form-data / urlencoded 模式下的表单项 */
     private List<FormItem> formItems;
 
@@ -56,6 +62,8 @@ public class RequestBody {
     public void setContent(String content) { this.content = content; }
     public String getRawType() { return rawType; }
     public void setRawType(String rawType) { this.rawType = rawType; }
+    public String getRawContentType() { return rawContentType; }
+    public void setRawContentType(String rawContentType) { this.rawContentType = rawContentType; }
     public List<FormItem> getFormItems() {
         if (formItems == null) {
             formItems = new ArrayList<>();

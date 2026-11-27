@@ -26,6 +26,18 @@ public class HistoryRecord {
     private List<Header> headers = new ArrayList<>();
     private RequestBody body;
     private AuthConfig auth;
+    /** 是否自动跟随重定向(默认 false, 与 curl 一致) */
+    private boolean followRedirects;
+    /** 是否跳过 TLS 证书校验(对应 -k / --insecure) */
+    private boolean insecure;
+    /** 连接超时(ms) */
+    private Integer connectTimeoutMs;
+    /** 读取超时(ms) */
+    private Integer readTimeoutMs;
+    /** 整体超时(ms) */
+    private Integer callTimeoutMs;
+    /** 自定义 DNS 解析(host:port:address) */
+    private String resolve;
 
     // === 响应信息 ===
     private int statusCode;
@@ -67,6 +79,18 @@ public class HistoryRecord {
     public void setBody(RequestBody body) { this.body = body; }
     public AuthConfig getAuth() { return auth; }
     public void setAuth(AuthConfig auth) { this.auth = auth; }
+    public boolean isFollowRedirects() { return followRedirects; }
+    public void setFollowRedirects(boolean followRedirects) { this.followRedirects = followRedirects; }
+    public boolean isInsecure() { return insecure; }
+    public void setInsecure(boolean insecure) { this.insecure = insecure; }
+    public Integer getConnectTimeoutMs() { return connectTimeoutMs; }
+    public void setConnectTimeoutMs(Integer connectTimeoutMs) { this.connectTimeoutMs = connectTimeoutMs; }
+    public Integer getReadTimeoutMs() { return readTimeoutMs; }
+    public void setReadTimeoutMs(Integer readTimeoutMs) { this.readTimeoutMs = readTimeoutMs; }
+    public Integer getCallTimeoutMs() { return callTimeoutMs; }
+    public void setCallTimeoutMs(Integer callTimeoutMs) { this.callTimeoutMs = callTimeoutMs; }
+    public String getResolve() { return resolve; }
+    public void setResolve(String resolve) { this.resolve = resolve; }
     public int getStatusCode() { return statusCode; }
     public void setStatusCode(int statusCode) { this.statusCode = statusCode; }
     public String getStatusText() { return statusText; }

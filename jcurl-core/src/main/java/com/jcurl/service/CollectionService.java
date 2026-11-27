@@ -253,11 +253,11 @@ public class CollectionService {
                 original.getName() + "_copy",
                 original.getMethod(),
                 original.getUrl());
-        // 复制 params/headers/body/auth
-        copy.getParams().addAll(original.getParams());
-        copy.getHeaders().addAll(original.getHeaders());
-        copy.setBody(original.getBody());
-        copy.setAuth(original.getAuth());
+        // 复制 params/headers/body/auth(深拷贝,避免副本与原节点共享同一实例)
+        copy.getParams().addAll(copyParams(original.getParams()));
+        copy.getHeaders().addAll(copyHeaders(original.getHeaders()));
+        copy.setBody(copyBody(original.getBody()));
+        copy.setAuth(copyAuth(original.getAuth()));
 
         // 插入到原节点后面
         List<CollectionItem> parentList = findParentList(collection, nodeId);
@@ -368,5 +368,91 @@ public class CollectionService {
             }
         }
         return false;
+    }
+
+    // ==================== 深拷贝工具 ====================
+
+    private List<com.jcurl.plugin.model.component.QueryParam> copyParams(
+            List<com.jcurl.plugin.model.component.QueryParam> src) {
+        List<com.jcurl.plugin.model.component.QueryParam> result = new ArrayList<>();
+        if (src != null) {
+            for (com.jcurl.plugin.model.component.QueryParam p : src) {
+                com.jcurl.plugin.model.component.QueryParam copy =
+                        new com.jcurl.plugin.model.component.QueryParam();
+                copy.setKey(p.getKey());
+                copy.setValue(p.getValue());
+                copy.setEnabled(p.isEnabled());
+                copy.setDescription(p.getDescription());
+                result.add(copy);
+            }
+        }
+        return result;
+    }
+
+    private List<com.jcurl.plugin.model.component.Header> copyHeaders(
+            List<com.jcurl.plugin.model.component.Header> src) {
+        List<com.jcurl.plugin.model.component.Header> result = new ArrayList<>();
+        if (src != null) {
+            for (com.jcurl.plugin.model.component.Header h : src) {
+                com.jcurl.plugin.model.component.Header copy =
+                        new com.jcurl.plugin.model.component.Header();
+                copy.setKey(h.getKey());
+                copy.setValue(h.getValue());
+                copy.setEnabled(h.isEnabled());
+                copy.setDescription(h.getDescription());
+                result.add(copy);
+            }
+        }
+        return result;
+    }
+
+    private com.jcurl.plugin.model.component.RequestBody copyBody(
+            com.jcurl.plugin.model.component.RequestBody src) {
+        if (src == null) {
+            return com.jcurl.plugin.model.component.RequestBody.none();
+        }
+        com.jcurl.plugin.model.component.RequestBody copy =
+                new com.jcurl.plugin.model.component.RequestBody();
+        copy.setType(src.getType());
+        copy.setContent(src.getContent());
+        copy.setRawType(src.getRawType());
+        copy.setRawContentType(src.getRawContentType());
+        copy.setFilePath(src.getFilePath());
+        copy.setFileContent(src.getFileContent());
+        copy.setFileName(src.getFileName());
+        if (src.getFormItems() != null) {
+            for (com.jcurl.plugin.model.component.FormItem item : src.getFormItems()) {
+                com.jcurl.plugin.model.component.FormItem ci =
+                        new com.jcurl.plugin.model.component.FormItem();
+                ci.setKey(item.getKey());
+                ci.setValue(item.getValue());
+                ci.setType(item.getType());
+                ci.setFilePath(item.getFilePath());
+                ci.setFileContent(item.getFileContent());
+                ci.setFileName(item.getFileName());
+                ci.setMimeType(item.getMimeType());
+                ci.setEnabled(item.isEnabled());
+                ci.setDescription(item.getDescription());
+                copy.getFormItems().add(ci);
+            }
+        }
+        return copy;
+    }
+
+    private com.jcurl.plugin.model.component.AuthConfig copyAuth(
+            com.jcurl.plugin.model.component.AuthConfig src) {
+        if (src == null) {
+            return com.jcurl.plugin.model.component.AuthConfig.none();
+        }
+        com.jcurl.plugin.model.component.AuthConfig copy =
+                new com.jcurl.plugin.model.component.AuthConfig();
+        copy.setType(src.getType());
+        copy.setUsername(src.getUsername());
+        copy.setPassword(src.getPassword());
+        copy.setToken(src.getToken());
+        copy.setKey(src.getKey());
+        copy.setValue(src.getValue());
+        copy.setAddTo(src.getAddTo());
+        return copy;
     }
 }

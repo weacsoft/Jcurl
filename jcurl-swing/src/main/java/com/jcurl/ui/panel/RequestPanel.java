@@ -119,8 +119,10 @@ public class RequestPanel extends JPanel {
     private JComboBox<String> authTypeCombo;
     private CardLayout authCardLayout;
 
-    /** 自动重定向复选框 (默认勾选, 可取消以查看 301/302 原始响应) */
+    /** 自动重定向复选框 (默认不勾选, 与 curl 一致; 可勾选以跟随 301/302 重定向) */
     private javax.swing.JCheckBox followRedirectsCheckBox;
+    /** 跳过证书校验复选框 (对应 curl -k, 默认不勾选) */
+    private javax.swing.JCheckBox insecureCheckBox;
     /** 包含 Cookies 复选框 (默认勾选, 控制是否自动附带当前集合存储中的 Cookie) */
     private javax.swing.JCheckBox includeCookiesCheckBox;
     private JPanel authCardPanel;
@@ -440,10 +442,14 @@ public class RequestPanel extends JPanel {
                 BODY_NONE, BODY_FORM_DATA, BODY_URLENCODED, BODY_RAW, BODY_BINARY
         });
         typePanel.add(bodyTypeCombo, "");
-        // 自动重定向开关 (默认勾选)
-        followRedirectsCheckBox = new javax.swing.JCheckBox("自动重定向", true);
+        // 自动重定向开关 (默认不勾选, 与 curl 一致; 勾选后跟随 301/302/303/307/308)
+        followRedirectsCheckBox = new javax.swing.JCheckBox("自动重定向", false);
         followRedirectsCheckBox.setToolTipText("勾选时自动跟随 301/302/303/307/308 重定向; 取消则返回原始重定向响应");
         typePanel.add(followRedirectsCheckBox, "");
+        // 跳过证书校验开关 (对应 curl -k, 默认不勾选)
+        insecureCheckBox = new javax.swing.JCheckBox("跳过证书校验", false);
+        insecureCheckBox.setToolTipText("信任所有 SSL 证书 (对应 curl -k / --insecure), 仅用于自签名证书等调试场景");
+        typePanel.add(insecureCheckBox, "");
         panel.add(typePanel, BorderLayout.NORTH);
 
         bodyCardLayout = new CardLayout();
@@ -821,6 +827,9 @@ public class RequestPanel extends JPanel {
 
         // 自动重定向
         config.setFollowRedirects(followRedirectsCheckBox != null && followRedirectsCheckBox.isSelected());
+
+        // 跳过证书校验
+        config.setInsecure(insecureCheckBox != null && insecureCheckBox.isSelected());
 
         // 包含 Cookies (是否自动附带 Cookie)
         config.setIncludeCookies(includeCookiesCheckBox != null && includeCookiesCheckBox.isSelected());

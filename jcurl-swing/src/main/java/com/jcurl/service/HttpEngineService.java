@@ -8,6 +8,7 @@ import com.jcurl.model.dto.RequestConfig;
 import com.jcurl.model.dto.ResponseData;
 import okhttp3.Call;
 import okhttp3.Credentials;
+import okhttp3.Dns;
 import okhttp3.EventListener;
 import okhttp3.FormBody;
 import okhttp3.Headers;
@@ -32,13 +33,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -56,17 +58,16 @@ import java.util.zip.InflaterInputStream;
  * <p>
  * 特性:
  * <ul>
- *   <li>信任所有 SSL 证书 (适用于本地调试, 面对自签名证书)</li>
+ *   <li>默认执行 TLS 证书验证; 请求配置 insecure 开启后信任所有证书 (对应 curl -k, 适用于自签名证书场景)</li>
  *   <li>支持 query 参数、headers、多种 body 类型 (none/form-data/urlencoded/raw/binary)</li>
  *   <li>支持多种认证方式 (none/basic/bearer/apikey), 通过 {@link AuthConfig} 配置</li>
+ *   <li>请求级覆盖: 跟随重定向、连接/读取/整体超时、--resolve 自定义 DNS、insecure</li>
  *   <li>性能指标采集: DNS 解析时间、TCP 连接时间、首字节时间 TTFB (基于 OkHttp {@link EventListener})</li>
  *   <li>请求取消: {@link #cancelCurrentRequest()}</li>
  *   <li>响应体限制读取 10MB, 同时保留原始字节 ({@code responseBytes}) 用于图片预览</li>
  *   <li>网络错误时 statusCode=0, errorMessage 填充错误信息</li>
  *   <li>请求执行后自动存储 Set-Cookie 并记录历史</li>
  * </ul>
- * <p>
- * 本步骤不实现变量替换(Step 5)、插件钩子(Step 12)。
  */
 @Service
 public class HttpEngineService {
@@ -114,46 +115,100 @@ public class HttpEngineService {
     }
 
     /**
-     * 构建 OkHttpClient: 30 秒超时 + 信任所有 SSL 证书。
+     * 构建基础 OkHttpClient: 30 秒超时, 默认执行 TLS 证书验证。
      * <p>
-     * SSL 配置失败时回退到默认 SSL (仍保持 30 秒超时)。该 client 作为基础 client,
-     * 每次请求通过 {@code newBuilder()} 派生出带独立 {@link EventListener} 的子 client,
-     * 以采集 per-call 性能指标 (复用同一连接池)。
+     * 该 client 作为基础 client, 每次请求通过 {@code newBuilder()} 派生出带独立 {@link EventListener}
+     * 的子 client, 以采集 per-call 性能指标 (复用同一连接池); 请求级配置
+     * (insecure/超时/--resolve) 在派生时按需覆盖。
      */
     private OkHttpClient buildClient() {
-        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+        return new OkHttpClient.Builder()
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS);
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(true)
+                .build();
+    }
 
-        try {
-            X509TrustManager trustManager = createTrustAllManager();
-            SSLContext sslContext = SSLContext.getInstance("TLS");
-            sslContext.init(null, new TrustManager[]{trustManager}, new SecureRandom());
-            builder.sslSocketFactory(sslContext.getSocketFactory(), trustManager);
-            builder.hostnameVerifier((hostname, session) -> true);
-        } catch (Exception e) {
-            log.warn("配置信任所有 SSL 证书失败, 回退到默认 SSL 配置", e);
+    /**
+     * 为单次请求派生 OkHttpClient: 应用 insecure (信任所有证书, 对应 curl -k)、
+     * 连接/读取/整体超时与 --resolve 自定义 DNS 等请求级覆盖。
+     */
+    private OkHttpClient buildPerCallClient(RequestConfig config, EventListener listener) {
+        OkHttpClient.Builder builder = client.newBuilder()
+                .followRedirects(config.isFollowRedirects())
+                .eventListener(listener);
+
+        if (config.getConnectTimeoutMs() != null && config.getConnectTimeoutMs() > 0) {
+            builder.connectTimeout(config.getConnectTimeoutMs(), TimeUnit.MILLISECONDS);
         }
-
+        if (config.getReadTimeoutMs() != null && config.getReadTimeoutMs() > 0) {
+            builder.readTimeout(config.getReadTimeoutMs(), TimeUnit.MILLISECONDS);
+        }
+        if (config.getCallTimeoutMs() != null && config.getCallTimeoutMs() > 0) {
+            builder.callTimeout(config.getCallTimeoutMs(), TimeUnit.MILLISECONDS);
+        }
+        if (config.getResolve() != null && !config.getResolve().trim().isEmpty()) {
+            builder.dns(buildResolveDns(config.getResolve().trim()));
+        }
+        if (config.isInsecure()) {
+            applyInsecureSsl(builder);
+        }
         return builder.build();
     }
 
     /**
-     * 创建信任所有证书的 X509TrustManager。
-     * <p>
-     * 本地调试工具常面对自签名证书, 信任所有可避免 SSL 握手失败。
+     * 构建 --resolve 自定义 DNS: host:port:address 三元组, 仅匹配的主机名返回钉住的地址,
+     * 其余主机名回退系统解析。格式非法时抛出 {@link IllegalArgumentException}。
      */
-    private X509TrustManager createTrustAllManager() {
-        return new X509TrustManager() {
+    static Dns buildResolveDns(String resolve) {
+        int lastColon = resolve.lastIndexOf(':');
+        if (lastColon <= 0) {
+            throw new IllegalArgumentException("无效的 --resolve 值 (应为 host:port:address): " + resolve);
+        }
+        String host = resolve.substring(0, lastColon);
+        String rest = resolve.substring(lastColon + 1);
+        int midColon = rest.lastIndexOf(':');
+        if (midColon <= 0) {
+            throw new IllegalArgumentException("无效的 --resolve 值 (应为 host:port:address): " + resolve);
+        }
+        String portStr = rest.substring(0, midColon);
+        String addressStr = rest.substring(midColon + 1);
+        int port;
+        try {
+            port = Integer.parseInt(portStr.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("无效的 --resolve 端口: " + portStr);
+        }
+        if (port <= 0 || port > 65535) {
+            throw new IllegalArgumentException("无效的 --resolve 端口: " + portStr);
+        }
+        final InetAddress pinned;
+        try {
+            pinned = InetAddress.getByName(addressStr.trim());
+        } catch (UnknownHostException e) {
+            throw new IllegalArgumentException("无效的 --resolve 地址: " + addressStr);
+        }
+        return hostname -> {
+            if (hostname.equalsIgnoreCase(host)) {
+                return java.util.Collections.singletonList(pinned);
+            }
+            return Dns.SYSTEM.lookup(hostname);
+        };
+    }
+
+    /**
+     * 配置信任所有证书 (对应 curl -k): 跳过证书链与主机名校验。
+     */
+    private static void applyInsecureSsl(OkHttpClient.Builder builder) {
+        X509TrustManager trustManager = new X509TrustManager() {
             @Override
             public void checkClientTrusted(X509Certificate[] chain, String authType) {
-                // 信任所有客户端证书
             }
 
             @Override
             public void checkServerTrusted(X509Certificate[] chain, String authType) {
-                // 信任所有服务器证书
             }
 
             @Override
@@ -161,6 +216,14 @@ public class HttpEngineService {
                 return new X509Certificate[0];
             }
         };
+        try {
+            SSLContext sslContext = SSLContext.getInstance("TLS");
+            sslContext.init(null, new TrustManager[]{trustManager}, new SecureRandom());
+            builder.sslSocketFactory(sslContext.getSocketFactory(), trustManager);
+            builder.hostnameVerifier((hostname, session) -> true);
+        } catch (Exception e) {
+            log.warn("配置信任所有 SSL 证书失败, 回退到默认 SSL 配置", e);
+        }
     }
 
     /**
@@ -227,11 +290,10 @@ public class HttpEngineService {
 
         // 性能指标采集: 为每个请求创建独立的 OkHttpClient (复用基础 client 的连接池与配置),
         // 通过 EventListener 记录 DNS 解析时间、TCP 连接时间、首字节时间 (TTFB) 到局部 Timing 容器。
-        // 同时根据 RequestConfig.followRedirects 控制是否自动跟随重定向 (默认 true, 可关闭)。
+        // 同时根据 RequestConfig.followRedirects 控制是否自动跟随重定向, 并应用请求级覆盖
+        // (insecure/超时/--resolve)。
         final Timing timing = new Timing();
-        OkHttpClient perCallClient = client.newBuilder()
-                .followRedirects(config.isFollowRedirects())
-                .eventListener(new EventListener() {
+        OkHttpClient perCallClient = buildPerCallClient(config, new EventListener() {
                     @Override
                     public void dnsStart(Call call, String domain) {
                         timing.dnsStart = System.nanoTime();
@@ -262,8 +324,7 @@ public class HttpEngineService {
                     public void responseHeadersEnd(Call call, Response resp) {
                         timing.ttfb = (System.nanoTime() - timing.firstByteTime) / 1_000_000L;
                     }
-                })
-                .build();
+                });
 
         // 执行请求
         long start = System.currentTimeMillis();
@@ -273,6 +334,7 @@ public class HttpEngineService {
             response.setStatusCode(okResponse.code());
             response.setStatusText(okResponse.message());
             response.setProtocolVersion(okResponse.protocol().toString());
+            response.setFinalUrl(okResponse.request().url().toString());
             response.setDnsTime(timing.dnsTime);
             response.setTcpConnectTime(timing.tcpConnectTime);
             response.setTtfb(timing.ttfb);
@@ -478,8 +540,8 @@ public class HttpEngineService {
      *      其次从 headers 解析, 默认 application/json。
      * binary: 文件, Content-Type 为 application/octet-stream。
      * <p>
-     * 注意: 即便方法为 GET/HEAD, 只要用户显式选择了 body 类型 (非 none), 也构建 body,
-     * 由 {@link #applyMethod} 通过反射设置 —— 这是 HTTP 测试工具应具备的能力。
+     * GET/HEAD 方法不支持请求体: 即便用户显式选择了 body 类型 (非 none) 也构建 body,
+     * 由 {@link #applyMethod} 在发送前丢弃并记录警告 (OkHttp 禁止 GET/HEAD 携带 body)。
      */
     private RequestBody buildBody(RequestConfig config, String method) throws IOException {
         String bodyType = config.getBodyType();
@@ -515,7 +577,9 @@ public class HttpEngineService {
      * bodyContent 为 JSON 数组:
      * {@code [{"key":"k1","value":"v1","type":"text"},{"key":"k2","value":"/path/file","type":"file"}]}
      * <p>
-     * type=file 时从路径读取文件; type=text (默认) 为普通表单字段。
+     * type=file 时优先使用 Base64 文件内容 (fileContent), 否则从路径 (value) 读取文件;
+     * MIME 类型取条目的 mimeType 字段, 为空时回退 application/octet-stream。
+     * type=text (默认) 为普通表单字段。
      */
     private RequestBody buildMultipartBody(String bodyContent) throws IOException {
         MultipartBody.Builder builder = new MultipartBody.Builder().setType(MultipartBody.FORM);
@@ -533,19 +597,13 @@ public class HttpEngineService {
                 if (enabledStr != null && !"true".equalsIgnoreCase(enabledStr)) {
                     continue;
                 }
-                String value = part.get("value");
                 String type = part.get("type");
                 if ("file".equalsIgnoreCase(type)) {
-                    // 文件上传: 从路径读取文件
-                    if (value != null && !value.trim().isEmpty()) {
-                        File file = new File(value.trim());
-                        if (file.exists() && file.isFile()) {
-                            builder.addFormDataPart(key, file.getName(),
-                                    RequestBody.create(file, MediaType.parse("application/octet-stream")));
-                            partCount++;
-                        }
+                    if (addFileFormDataPart(builder, key, part)) {
+                        partCount++;
                     }
                 } else {
+                    String value = part.get("value");
                     builder.addFormDataPart(key, value != null ? value : "");
                     partCount++;
                 }
@@ -556,6 +614,52 @@ public class HttpEngineService {
             return RequestBody.create("", null);
         }
         return builder.build();
+    }
+
+    /**
+     * 添加文件类型的 form-data part。
+     * <p>
+     * 优先使用 Base64 编码的文件内容 (fileContent 字段, 解码后发送);
+     * 未提供时回退到文件路径 (value 字段, 从磁盘读取)。
+     * MIME 类型取条目的 mimeType 字段 (如 "text/plain", "application/pdf"),
+     * 为空或非法时回退 application/octet-stream。
+     *
+     * @return 是否成功加入 part (文件缺失或解码失败时为 false)
+     */
+    private boolean addFileFormDataPart(MultipartBody.Builder builder, String key, Map<String, String> part) {
+        String mimeType = part.get("mimeType");
+        MediaType mediaType = (mimeType != null && !mimeType.trim().isEmpty())
+                ? MediaType.parse(mimeType.trim())
+                : null;
+        if (mediaType == null) {
+            mediaType = MediaType.parse("application/octet-stream");
+        }
+        // 1. 优先 Base64 文件内容
+        String fileContent = part.get("fileContent");
+        if (fileContent != null && !fileContent.trim().isEmpty()) {
+            try {
+                byte[] bytes = Base64.getDecoder().decode(fileContent.trim());
+                String fileName = part.get("fileName");
+                if (fileName == null || fileName.trim().isEmpty()) {
+                    fileName = key;
+                }
+                builder.addFormDataPart(key, fileName, RequestBody.create(bytes, mediaType));
+                return true;
+            } catch (IllegalArgumentException e) {
+                log.warn("文件内容 Base64 解码失败 (key={}), 回退文件路径: {}", key, e.getMessage());
+            }
+        }
+        // 2. 回退: 从磁盘路径读取
+        String value = part.get("value");
+        if (value != null && !value.trim().isEmpty()) {
+            File file = new File(value.trim());
+            if (file.exists() && file.isFile()) {
+                builder.addFormDataPart(key, file.getName(), RequestBody.create(file, mediaType));
+                return true;
+            }
+            log.warn("文件不存在, 跳过该 part (key={}, path={})", key, value);
+        }
+        return false;
     }
 
     /**
@@ -643,34 +747,17 @@ public class HttpEngineService {
      * 设置 HTTP 方法与 body。
      * <p>
      * OkHttp 的 {@link Request.Builder#method(String, RequestBody)} 不允许 GET/HEAD 携带 body
-     * (会抛 IllegalArgumentException)。作为 HTTP 测试工具, 需支持 GET 带 body, 这里通过反射
-     * 直接写入 Request.Builder 内部的 method 与 body 字段绕过该校验。
-     * 反射失败时回退到标准 method 调用 (GET/HEAD 无 body, 其余正常)。
+     * (会抛 IllegalArgumentException)。当方法为 GET/HEAD 且请求携带 body 时, 丢弃 body 按无 body
+     * 发送, 并记录一条警告日志。
      */
     private void applyMethod(Request.Builder requestBuilder, String method, RequestBody requestBody) {
         boolean bodyRestricted = "GET".equals(method) || "HEAD".equals(method);
-        if (!bodyRestricted) {
-            requestBuilder.method(method, requestBody);
-            return;
-        }
-        // GET/HEAD: 若无 body, 走标准路径; 有 body 则反射写入
-        if (requestBody == null) {
+        if (bodyRestricted && requestBody != null) {
+            log.warn("GET/HEAD 请求不支持请求体, 请求体已忽略");
             requestBuilder.method(method, null);
             return;
         }
-        try {
-            Class<?> builderClass = Request.Builder.class;
-            Field methodField = builderClass.getDeclaredField("method");
-            methodField.setAccessible(true);
-            methodField.set(requestBuilder, method);
-
-            Field bodyField = builderClass.getDeclaredField("body");
-            bodyField.setAccessible(true);
-            bodyField.set(requestBuilder, requestBody);
-        } catch (Exception e) {
-            log.warn("GET/HEAD 反射设置 body 失败, 回退为无 body: {}", e.getMessage());
-            requestBuilder.method(method, null);
-        }
+        requestBuilder.method(method, requestBody);
     }
 
     /**
@@ -764,49 +851,174 @@ public class HttpEngineService {
     // 适配器只转换插件需要用到的字段 (method/url/headers/body/statusCode/timing 等)。
 
     /**
+     * Swing 的 bodyType 取值与共享模型不一致: Swing 用 "urlencoded",
+     * 共享模型用 "x-www-form-urlencoded"。此处集中做双向映射, 不扩散到 buildBody 各处。
+     */
+    private static String toSharedBodyType(String swingType) {
+        if (swingType == null) {
+            return null;
+        }
+        String t = swingType.trim().toLowerCase();
+        if ("urlencoded".equals(t)) {
+            return "x-www-form-urlencoded";
+        }
+        return swingType;
+    }
+
+    private static String toSwingBodyType(String sharedType) {
+        if (sharedType == null) {
+            return null;
+        }
+        String t = sharedType.trim().toLowerCase();
+        if ("x-www-form-urlencoded".equals(t)) {
+            return "urlencoded";
+        }
+        return sharedType;
+    }
+
+    /**
+     * 由 raw 语言类型推导默认媒体类型 (与 jcurl-core 的 RAW_MEDIA_TYPES 保持一致)。
+     */
+    private static String rawTypeToMediaType(String rawType) {
+        if (rawType == null) {
+            return "text/plain; charset=utf-8";
+        }
+        String t = rawType.trim().toLowerCase();
+        if ("json".equals(t)) {
+            return "application/json; charset=utf-8";
+        }
+        if ("xml".equals(t)) {
+            return "application/xml; charset=utf-8";
+        }
+        if ("html".equals(t)) {
+            return "text/html; charset=utf-8";
+        }
+        return "text/plain; charset=utf-8";
+    }
+
+    /**
+     * 由完整媒体类型字符串推导 raw 语言类型 (json 类→json, xml 类→xml,
+     * html 类→html, 其余→text)。
+     */
+    private static String mediaTypeToRawType(String mediaType) {
+        if (mediaType == null) {
+            return "text";
+        }
+        String t = mediaType.toLowerCase();
+        int semi = t.indexOf(';');
+        String mime = (semi >= 0 ? t.substring(0, semi) : t).trim();
+        if (mime.contains("json")) {
+            return "json";
+        }
+        if (mime.contains("xml")) {
+            return "xml";
+        }
+        if (mime.contains("html") || "text/x-c".equals(mime)) {
+            return "html";
+        }
+        return "text";
+    }
+
+    /**
      * Swing RequestConfig → 共享 RequestConfig。
-     * 转换 method、url、headers、body (type/content/rawType)。
+     * 转换 method、url、headers、body (type/content/rawType/rawContentType),
+     * 以及 per-request 的超时 / resolve / insecure 覆盖字段。
      */
     private com.jcurl.plugin.model.dto.RequestConfig toSharedRequest(RequestConfig swing) {
         com.jcurl.plugin.model.dto.RequestConfig shared = new com.jcurl.plugin.model.dto.RequestConfig();
         shared.setMethod(swing.getMethod());
         shared.setUrl(swing.getUrl());
-        // headers: List<KeyValue> → List<Header> (仅复制启用的头)
+        // headers: List<KeyValue> → List<Header> (仅复制启用的头, 保留 enabled 与 description)
         if (swing.getHeaders() != null) {
             for (KeyValue h : swing.getHeaders()) {
                 if (h.isEnabled()) {
                     shared.getHeaders().add(new com.jcurl.plugin.model.component.Header(
-                            h.getKey(), h.getValue()));
+                            h.getKey(), h.getValue(), h.isEnabled()));
                 }
             }
         }
-        // body: Swing 使用 bodyType/bodyContent/rawContentType 字符串, 共享使用 RequestBody 对象
+        // body: Swing 使用 bodyType/bodyContent/rawContentType 字符串, 共享使用 RequestBody 对象。
+        // bodyType 在此做双向映射 (urlencoded ↔ x-www-form-urlencoded), 避免键不一致污染共享模型。
         com.jcurl.plugin.model.component.RequestBody sharedBody = shared.getBody();
-        sharedBody.setType(swing.getBodyType());
+        sharedBody.setType(toSharedBodyType(swing.getBodyType()));
         sharedBody.setContent(swing.getBodyContent());
-        sharedBody.setRawType(swing.getRawContentType());
+        // 完整媒体类型写入 rawContentType (如 "application/json; charset=utf-8");
+        // rawType 仅按语义推导 (json/xml/html/text), 不把完整媒体类型塞进 rawType。
+        if (swing.getRawContentType() != null && !swing.getRawContentType().trim().isEmpty()) {
+            sharedBody.setRawContentType(swing.getRawContentType().trim());
+            sharedBody.setRawType(mediaTypeToRawType(swing.getRawContentType()));
+        } else {
+            // 未指定媒体类型时保留共享模型默认 rawType (json)
+            sharedBody.setRawType("json");
+        }
+        // per-request 覆盖字段: 仅当 Swing 侧显式设置时写入共享模型
+        if (swing.isInsecure()) {
+            shared.setInsecure(true);
+        }
+        if (swing.getConnectTimeoutMs() != null) {
+            shared.setConnectTimeoutMs(swing.getConnectTimeoutMs());
+        }
+        if (swing.getReadTimeoutMs() != null) {
+            shared.setReadTimeoutMs(swing.getReadTimeoutMs());
+        }
+        if (swing.getCallTimeoutMs() != null) {
+            shared.setCallTimeoutMs(swing.getCallTimeoutMs());
+        }
+        if (swing.getResolve() != null && !swing.getResolve().trim().isEmpty()) {
+            shared.setResolve(swing.getResolve().trim());
+        }
         return shared;
     }
 
     /**
      * 将插件修改的共享 RequestConfig 应用回 Swing RequestConfig。
      * 主要应用 headers 的变化 (插件最常修改的就是 headers)。
+     * <p>
+     * headers 按 key (忽略大小写) 做合并: 已存在的行保留其 enabled/description,
+     * 仅更新 value; 共享配置中新增的行 append 到末尾; 不丢弃任何已有行。
+     * 避免旧实现 "clear + 重新 add" 导致用户禁用的头与描述被销毁 (数据损坏)。
      */
     private void applySharedToSwing(com.jcurl.plugin.model.dto.RequestConfig shared, RequestConfig swing) {
-        swing.getHeaders().clear();
-        for (com.jcurl.plugin.model.component.Header h : shared.getHeaders()) {
-            swing.getHeaders().add(new KeyValue(h.getKey(), h.getValue(), null, h.isEnabled()));
+        List<KeyValue> swingHeaders = swing.getHeaders();
+        // 以 key (小写) 为索引, 保留原有行的位置与 enabled/description
+        Map<String, KeyValue> existingByKey = new java.util.LinkedHashMap<>();
+        for (KeyValue kv : swingHeaders) {
+            if (kv != null && kv.getKey() != null) {
+                existingByKey.put(kv.getKey().trim().toLowerCase(), kv);
+            }
         }
-        // body 内容 (插件可能修改了 raw 文本)
+        for (com.jcurl.plugin.model.component.Header h : shared.getHeaders()) {
+            if (h == null || h.getKey() == null) {
+                continue;
+            }
+            String keyLower = h.getKey().trim().toLowerCase();
+            KeyValue existing = existingByKey.get(keyLower);
+            if (existing != null) {
+                // 已有行: 仅更新 value, 保留 enabled/description
+                existing.setValue(h.getValue());
+            } else {
+                // 新增行: append 到末尾
+                KeyValue kv = new KeyValue(h.getKey(), h.getValue(), h.getDescription(), h.isEnabled());
+                swingHeaders.add(kv);
+                existingByKey.put(keyLower, kv);
+            }
+        }
+        // body 内容 (插件可能修改了 raw 文本 / bodyType / 媒体类型)
         com.jcurl.plugin.model.component.RequestBody sharedBody = shared.getBody();
         if (sharedBody.getType() != null) {
-            swing.setBodyType(sharedBody.getType());
+            // 反向映射 bodyType (x-www-form-urlencoded → urlencoded)
+            swing.setBodyType(toSwingBodyType(sharedBody.getType()));
         }
         if (sharedBody.getContent() != null) {
             swing.setBodyContent(sharedBody.getContent());
         }
-        if (sharedBody.getRawType() != null) {
-            swing.setRawContentType(sharedBody.getRawType());
+        // 媒体类型回填: 优先取共享侧完整媒体类型 rawContentType;
+        // 否则由共享侧 rawType 推回默认媒体类型 (避免把 json/xml/html/text 当成完整媒体类型回填)。
+        String sharedCt = sharedBody.getRawContentType();
+        if (sharedCt != null && !sharedCt.trim().isEmpty()) {
+            swing.setRawContentType(sharedCt.trim());
+        } else {
+            swing.setRawContentType(rawTypeToMediaType(sharedBody.getRawType()));
         }
     }
 

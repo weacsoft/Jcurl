@@ -1,23 +1,24 @@
-# JPostman 开发规划
+# Jcurl 开发规划(前身:JPostman)
 
-> 本地 API 调试工具 · Swing 桌面应用 · 基于 SpringBoot 2.7 · 集成 jaravel-vendor 热加载插件系统
-> 最低兼容 Windows 7 / Windows Server 2012
+> 本文档记录 Jcurl 前身(JPostman)的原始开发规划;2026-11 依赖升级与 bug 修复后部分版本描述已过时,以仓库 POM 为准。
+> 本地 API 调试工具 · Swing / JavaFX 双模块桌面应用 · 集成 jaravel-vendor 热加载插件系统
+> Swing 模块:Spring Boot 2.7.18 + JDK 11(--release 8),最低兼容 Windows 7 / Windows Server 2012;JavaFX 模块:Spring Boot 3.5.16 + JDK 21
 
 ---
 
 ## 一、项目定位
 
-JPostman 是一个运行在本地的**桌面 GUI 应用**,对标 Postman / Apifox 的核心操作体验,但去除云同步、团队协作、在线文档等功能,专注于**单人本地使用**的 API 测试与调试场景。
+Jcurl 是一个运行在本地的**桌面 GUI 应用**,对标 Postman / Apifox 的核心操作体验,去除云同步、团队协作、在线文档等功能,专注于**单人本地使用**的 API 测试与调试场景。
 
-JPostman 不是 B/S 架构,不启动 Web 服务器,不通过浏览器访问。用户双击运行即弹出原生桌面窗口,所有交互在窗口内完成。
+Jcurl 为 C/S 桌面架构,不启动 Web 服务器,不通过浏览器访问。用户双击运行即弹出原生桌面窗口,所有交互在窗口内完成。
 
 核心设计原则:
 
-- **桌面应用**: Swing 原生窗口,FlatLaf 现代外观,不依赖浏览器,不启动 HTTP 服务
+- **桌面应用**: Swing 原生窗口,FlatLaf 现代外观,无浏览器依赖,无 HTTP 服务
 - **本地优先**: 所有数据存储在本地 SQLite 文件中,无需联网,无需账号
 - **界面对标**: 操作逻辑和界面布局贴近 Postman,降低学习成本
 - **插件可扩展**: 借助 jaravel-vendor 的热加载插件系统,支持运行时加载扩展功能
-- **Win7 兼容**: JDK 11 开发、`--release 8` 编译、JRE 8+ 运行,最低兼容 Windows 7
+- **Win7 兼容**: Swing 模块使用 JDK 11 开发、`--release 8` 编译、JRE 8+ 运行,最低兼容 Windows 7
 
 ---
 
@@ -29,31 +30,32 @@ JPostman 不是 B/S 架构,不启动 Web 服务器,不通过浏览器访问。�
 | 编译目标 | Java bytecode | 8 | 兼容 Windows 7 上的 JRE 8 |
 | 运行 JRE | JRE | 8+ | JRE 8 是 Win7 上官方支持最可靠的 Java 运行环境 |
 | GUI 框架 | Swing | JDK 内置 | 所有 JDK 版本内置,无版本绑定,FlatLaf 提供现代外观 |
-| 外观主题 | FlatLaf | 3.x | 现代扁平外观,浅色/深色主题,替代 Swing 默认 Metal 主题 |
-| 布局管理 | MigLayout | 11.x | 强大的声明式布局管理器,比 GridBagLayout 更简洁 |
-| 容器框架 | SpringBoot | 2.7.x (LTS) | 支持 JDK 8/11,非 Web 模式运行 |
-| HTTP 客户端 | OkHttp | 4.x | API 友好,拦截器机制灵活,支持 HTTP/2 |
+| 外观主题 | FlatLaf | 3.8 | 现代扁平外观,支持浅色/深色主题,替代 Swing 默认 Metal 主题 |
+| 布局管理 | MigLayout | 11.5.2 | 声明式布局管理器,比 GridBagLayout 更简洁 |
+| 容器框架 | Spring Boot | 2.7.18 (swing 模块) / 3.5.16 (core、javafx 模块) | 非 Web 模式运行,仅使用容器与依赖注入 |
+| GUI 框架(新版) | JavaFX | 25.0.5(JDK 21) | javafx 模块的桌面 UI,JDK 21 + Spring Boot 3.5.16 |
+| HTTP 客户端 | OkHttp | 4.12.1 | API 友好,拦截器机制灵活,支持 HTTP/2 |
 | 数据库 | SQLite | 3.x | 单文件本地存储,零配置,方便备份迁移 |
-| 数据访问 | Spring Data JPA + Hibernate | 随 SpringBoot 2.7 | 简化 CRUD,自动建表 |
+| 数据访问 | Spring Data JPA + Hibernate | 随 Spring Boot 2.7.18 | 简化 CRUD,自动建表 |
 | SQLite 驱动 | sqlite-jdbc | 3.x | JDBC 驱动,无需安装数据库服务 |
-| 插件系统 | jaravel-vendor plugin-jar-core + plugin-java-core | 降级到 SB2 | JAR 热加载 + Java 源码编译加载 |
+| 插件系统 | jaravel-vendor plugin-jar-core + plugin-java-core(jcurl 插件 API 模块: jackson-annotations 2.19.4) | 降级到 Spring Boot 2 兼容版本 | JAR 热加载 + Java 源码编译加载 |
 
 ### 架构选型说明
 
-**为什么是 Swing 而非 JavaFX**: JavaFX 版本与 JDK 版本硬绑定(JavaFX 8 只在 JDK 8 内置,JavaFX 11+ 的 class 文件需要 JRE 11+),无法同时满足"开发用高版本 JDK"和"运行兼容低版本 JRE"。Swing 内置于所有 JDK 版本,不存在此问题。详见 [ADR-0001](docs/adr/0001-win7兼容性技术栈降级.md)。
+**为什么 Swing 模块采用 Swing 而非 JavaFX**: JavaFX 版本与 JDK 版本绑定(JavaFX 8 仅在 JDK 8 内置,JavaFX 11+ 的 class 文件要求 JRE 11+),无法同时满足"开发用高版本 JDK"与"运行兼容低版本 JRE"。Swing 内置于所有 JDK 版本,不存在该问题。详见 [ADR-0001](docs/adr/0001-win7兼容性技术栈降级.md)。
 
-**为什么用 SpringBoot 2.7 而非 3.x**: jaravel-vendor 的 plugin-jar-core 和 plugin-java-core 核心技术(URLClassLoader、ClassLoader 隔离、JavaCompiler API)在 JDK 8+ 完全可用,不依赖 JDK 17 新特性。SpringBoot 2.7 支持 JDK 8/11,且使用 `javax.*` 命名空间。SpringBoot 3 强制要求 JDK 17,不支持 Win7。
+**为什么 Swing 模块采用 Spring Boot 2.7 而非 3.x**: jaravel-vendor 的 plugin-jar-core 与 plugin-java-core 的核心技术(URLClassLoader、ClassLoader 隔离、JavaCompiler API)在 JDK 8+ 完全可用,不使用 JDK 17 新特性。Spring Boot 2.7 支持 JDK 8/11,且使用 `javax.*` 命名空间;Spring Boot 3 强制要求 JDK 17,无法用于 Windows 7。
 
-**为什么用 `--release 8` 而非 `target 1.8`**: `--release 8` 不仅设置 bytecode 版本,还会将 JDK 11 独有的 API 标记为编译错误,防止误用高版本 API 导致运行时 NoSuchMethodError。
+**为什么用 `--release 8` 而非 `target 1.8`**: `--release 8` 除设置 bytecode 版本外,还将 JDK 11 独有的 API 标记为编译错误,避免误用高版本 API 后在 JRE 8 运行时出现 NoSuchMethodError。
 
 ### 插件系统说明
 
-jaravel-vendor 的热加载插件系统包含两个模块,都需降级到 SpringBoot 2 兼容版本:
+jaravel-vendor 的热加载插件系统包含两个模块,均需降级到 Spring Boot 2 兼容版本:
 
-- **plugin-jar-core**: JAR 插件热加载/卸载,三级 ClassLoader 隔离。核心技术 URLClassLoader 在 JDK 8+ 完全可用。
-- **plugin-java-core**: Java 源文件直接编译加载。核心技术 `javax.tools.JavaCompiler` 在 JDK 8+ 完全可用。支持"只写一个 Java 类即作为插件"的轻量场景。
+- **plugin-jar-core**: JAR 插件热加载/卸载,三级 ClassLoader 隔离,核心技术 URLClassLoader 在 JDK 8+ 完全可用。
+- **plugin-java-core**: 直接编译并加载 Java 源文件,核心技术 `javax.tools.JavaCompiler` 在 JDK 8+ 完全可用,支持"只编写一个 Java 类即可作为插件"的轻量场景。
 
-两个模块的降级改动主要是 `jakarta.*` → `javax.*` 命名空间适配,核心逻辑不变。jaravel-vendor 源码在 https://github.com/weacsoft/jaravel-vendor,clone 后修改再推送。
+两个模块的降级改动主要是 `jakarta.*` → `javax.*` 命名空间适配,核心逻辑不变。jaravel-vendor 源码位于 https://github.com/weacsoft/jaravel-vendor,克隆后修改再推送。
 
 > 插件文档参考: https://weacsoft.github.io/jaravel-vendor/#hotreload
 
@@ -79,7 +81,7 @@ jaravel-vendor 的热加载插件系统包含两个模块,都需降级到 Spring
 └───────────────────────────┬──────────────────────────────┘
                             │ Spring 依赖注入(直接方法调用)
 ┌───────────────────────────┴──────────────────────────────┐
-│              SpringBoot 2.7 容器 (非 Web 模式)             │
+│              Spring Boot 2.7 容器 (非 Web 模式)            │
 │                                                           │
 │  ┌──────────┐  ┌──────────┐  ┌────────────────┐          │
 │  │ UI 面板   │  │ HTTP引擎  │  │  插件管理器     │          │
@@ -99,17 +101,17 @@ jaravel-vendor 的热加载插件系统包含两个模块,都需降级到 Spring
                      │
               ┌──────┴──────┐
               │  SQLite 文件 │
-              │  jpostman.db │
+              │  jcurl.db    │
               └─────────────┘
 ```
 
-### 与 B/S 架构的根本区别
+### 与 B/S 架构的区别
 
 | 维度 | B/S 架构(已废弃) | Swing 桌面架构(采用) |
 |------|-------------------|------------------------|
 | 界面载体 | 浏览器渲染 HTML | Swing 原生窗口渲染 |
-| 通信方式 | HTTP REST API | Spring 依赖注入,直接方法调用 |
-| 启动方式 | 启动 Web 服务器,浏览器访问 | 双击运行,弹出窗口 |
+| 通信方式 | HTTP REST API | Spring 依赖注入 / 直接方法调用 |
+| 启动方式 | 启动 Web 服务器后通过浏览器访问 | 双击运行桌面应用 |
 | Web 服务器 | Tomcat | 无(WebApplicationType.NONE) |
 | 前端技术 | Vue + Element Plus | Swing + FlatLaf + MigLayout |
 | 打包产物 | 可执行 JAR(含 Web 服务) | 桌面应用(含原生启动器) |
@@ -120,31 +122,31 @@ jaravel-vendor 的热加载插件系统包含两个模块,都需降级到 Spring
 用户点击"Send"按钮
     │
     ▼
-Swing Panel 收集请求配置(method, url, headers, body, auth)
+Swing Panel 收集请求配置(method、url、headers、body、auth)
     │
     ▼
 SwingWorker 异步调用 HttpEngineService.execute(requestConfig)
     │
     ▼
-变量解析: 替换 URL/Headers/Body 中的 {{var}}
+变量解析: 替换 URL、Headers、Body 中的 {{var}} 占位符
     │
     ▼
-执行前置插件钩子(可选签名/加密等)
+执行请求前置插件钩子(签名、加密等)
     │
     ▼
 OkHttp 构建并发送请求
     │
     ▼
-接收响应,执行后置插件钩子(可选提取/断言)
+接收响应,执行响应后置插件钩子(提取、断言等)
     │
     ▼
 写入历史记录(HistoryService)
     │
     ▼
-返回 ResponseData,SwingUtilities.invokeLater() 回到 EDT 更新界面
+返回 ResponseData,经 SwingUtilities.invokeLater() 切换至 EDT 线程更新界面
     │
     ▼
-Swing 渲染响应(状态码/Headers/Body/耗时/大小)
+Swing 渲染响应(状态码、Headers、Body、耗时、大小)
 ```
 
 ---
@@ -190,7 +192,7 @@ JFrame (主窗口, BorderLayout)
 ├── NORTH: JToolBar
 │   ├── JComboBox (环境选择)
 │   ├── JSeparator
-│   ├── JLabel ("JPostman")
+│   ├── JLabel ("Jcurl")
 │   │
 │   ├── JButton (历史记录)
 │   └── JButton (插件管理)
@@ -280,6 +282,8 @@ GlobalVariable (独立表)
 | sort_order | INT | 排序序号 |
 | created_at | TIMESTAMP | 创建时间 |
 | updated_at | TIMESTAMP | 更新时间 |
+
+> 现状补充:请求执行配置 `RequestConfig` 另含 `insecure`、`connectTimeoutMs`、`readTimeoutMs`、`callTimeoutMs`、`resolve` 字段,`followRedirects` 默认为 false;请求体组件 `RequestBody` 含 `rawContentType`,表单项 `FormItem` 含 `mimeType`。
 
 **history** — 历史记录
 
@@ -511,7 +515,7 @@ public class HmacSignPlugin implements PreRequestHook {
 
 **具体内容**:
 
-1. 在 `d:\0code\ai\JPostman` 下创建 Maven 项目,`pom.xml` 配置:
+1. 在 `D:\0code\Java\JCurl` 下创建 Maven 项目,`pom.xml` 配置:
    - SpringBoot 2.7.x parent
    - 依赖: spring-boot-starter(非 web)、spring-boot-starter-data-jpa、sqlite-jdbc、okhttp、flatlaf、miglayout
    - Java 11 编译,`--release 8` 目标
@@ -519,7 +523,7 @@ public class HmacSignPlugin implements PreRequestHook {
 
 2. 应用配置 `application.yml`:
    - `spring.main.web-application-type: none`(非 Web 模式)
-   - SQLite 数据源配置(JDBC URL: `jdbc:sqlite:jpostman.db`)
+   - 数据根目录 `.api-client`(现状为 JSON 文件存储; 早期规划曾用 SQLite `jpostman.db`)
    - JPA 配置: `ddl-auto: update`(自动建表)
    - Hibernate SQLite 方言配置
 
@@ -939,7 +943,7 @@ JPostman/
    - maven-shade-plugin 生成 fat JAR
    - 确保编译目标为 Java 8(`--release 8`)
    - Windows: 可选使用 launch4j 生成 .exe 启动器
-   - 首次运行自动在 JAR 同级目录创建 `jpostman.db` 和 `plugins/` 目录
+   - 首次运行自动在 JAR 同级目录创建 `.api-client/` 数据根目录(含 `plugins/` 插件目录)
 
 6. Win7 兼容性测试:
    - 在 Windows 7 + JRE 8 环境实测
@@ -1067,21 +1071,21 @@ JPostman/
     <dependency>
         <groupId>com.squareup.okhttp3</groupId>
         <artifactId>okhttp</artifactId>
-        <version>4.12.0</version>
+        <version>4.12.1</version>
     </dependency>
 
     <!-- FlatLaf (Swing 现代外观) -->
     <dependency>
         <groupId>com.formdev</groupId>
         <artifactId>flatlaf</artifactId>
-        <version>3.5.1</version>
+        <version>3.8</version>
     </dependency>
 
     <!-- MigLayout (Swing 布局管理器) -->
     <dependency>
         <groupId>com.miglayout</groupId>
         <artifactId>miglayout-swing</artifactId>
-        <version>11.3</version>
+        <version>11.5.2</version>
     </dependency>
 
     <!-- 插件热加载 (降级到 SB2) -->
@@ -1105,7 +1109,7 @@ JPostman/
     <dependency>
         <groupId>com.squareup.okhttp3</groupId>
         <artifactId>mockwebserver</artifactId>
-        <version>4.12.0</version>
+        <version>4.12.1</version>
         <scope>test</scope>
     </dependency>
 </dependencies>

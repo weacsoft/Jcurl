@@ -5,6 +5,9 @@ import com.jcurl.plugin.model.component.Header;
 import com.jcurl.plugin.model.dto.RequestConfig;
 import com.jcurl.plugin.model.dto.ResponseData;
 import com.jcurl.plugin.model.dto.TimingMetrics;
+import com.jcurl.plugin.net.DnsLookup;
+import com.jcurl.plugin.net.TcpPing;
+import com.jcurl.plugin.net.TelnetClient;
 import com.jcurl.service.HttpEngineService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.List;
 
 /**
  * Jcurl CLI 入口点 — curl 兼容的命令行 HTTP 客户端。
@@ -75,6 +79,17 @@ public class CliLauncher {
             System.exit(0);
         }
 
+        // 网络工具子命令: 不引导 Spring, 直接使用纯 JDK 工具
+        // 用法: jcurl nslookup <host> / jcurl ping|tcping <host> <port> [timeoutSec] / jcurl telnet <host> <port> [timeoutSec]
+        if (args.length >= 1) {
+            String sub = args[0];
+            if (isNetSubCommand(sub)) {
+                int code = runNetSubCommand(args, options.isSilent());
+                System.exit(code);
+                return;
+            }
+        }
+
         // 参数错误检查
         if (parseResult.hasErrors()) {
             for (String error : parseResult.getErrors()) {
@@ -95,6 +110,9 @@ public class CliLauncher {
 
             HttpEngineService engine = ctx.getBean(HttpEngineService.class);
             RequestConfig config = parseResult.getConfig();
+
+            // 将命令行选项应用到请求配置(超时/重定向/SSL/自定义 DNS)
+            applyCliOptions(config, options);
 
             // 执行请求
             ResponseData response;
@@ -131,6 +149,165 @@ public class CliLauncher {
             if (ctx != null) {
                 ctx.close();
             }
+        }
+    }
+
+    // ==================== 网络工具子命令 ====================
+
+    /** 网络工具子命令名 */
+    private static boolean isNetSubCommand(String token) {
+        return "nslookup".equalsIgnoreCase(token)
+                || "ping".equalsIgnoreCase(token)
+                || "tcping".equalsIgnoreCase(token)
+                || "telnet".equalsIgnoreCase(token);
+    }
+
+    /**
+     * 执行网络工具子命令(不依赖 Spring 与 OkHttp)。
+     *
+     * @return 进程退出码: 0 成功, 1 失败, 2 参数错误
+     */
+    private static int runNetSubCommand(String[] args, boolean silent) {
+        String sub = args[0].toLowerCase();
+        switch (sub) {
+            case "nslookup":
+                return runNslookup(args, silent);
+            case "ping":
+            case "tcping":
+                return runTcpPing(args, silent);
+            case "telnet":
+                return runTelnet(args, silent);
+            default:
+                return 2;
+        }
+    }
+
+    /** nslookup <host>: 解析并打印全部地址记录 */
+    private static int runNslookup(String[] args, boolean silent) {
+        if (args.length < 2) {
+            if (!silent) {
+                System.err.println("用法: jcurl nslookup <host>");
+            }
+            return 2;
+        }
+        String host = args[1];
+        try {
+            List<DnsLookup.DnsRecord> records = DnsLookup.resolve(host);
+            System.out.println("名称:    " + host);
+            for (DnsLookup.DnsRecord r : records) {
+                System.out.println(r.getCanonicalName() + " = " + r.getAddress() + "  [" + r.family() + "]");
+            }
+            return 0;
+        } catch (java.net.UnknownHostException e) {
+            System.err.println("无法解析主机: " + host + (e.getMessage() != null ? " (" + e.getMessage() + ")" : ""));
+            return 1;
+        }
+    }
+
+    /** ping|tcping <host> <port> [timeoutSec]: TCP 三次握手探测 */
+    private static int runTcpPing(String[] args, boolean silent) {
+        if (args.length < 3) {
+            if (!silent) {
+                System.err.println("用法: jcurl ping <host> <port> [timeoutSec]");
+            }
+            return 2;
+        }
+        String host = args[1];
+        int port;
+        int timeoutMs;
+        try {
+            port = Integer.parseInt(args[2].trim());
+        } catch (NumberFormatException e) {
+            System.err.println("无效的端口: " + args[2]);
+            return 2;
+        }
+        if (args.length >= 4) {
+            double sec;
+            try {
+                sec = Double.parseDouble(args[3].trim());
+            } catch (NumberFormatException e) {
+                System.err.println("无效的超时值(秒): " + args[3]);
+                return 2;
+            }
+            timeoutMs = (int) Math.round(sec * 1000.0);
+        } else {
+            timeoutMs = 5000;
+        }
+        TcpPing.PingResult result = TcpPing.ping(host, port, timeoutMs);
+        System.out.println(result.toString());
+        return result.isReachable() ? 0 : 1;
+    }
+
+    /** telnet <host> <port> [timeoutSec]: 交互式 TCP 会话, 输入 quit/exit 退出 */
+    private static int runTelnet(String[] args, boolean silent) {
+        if (args.length < 3) {
+            if (!silent) {
+                System.err.println("用法: jcurl telnet <host> <port> [timeoutSec]");
+            }
+            return 2;
+        }
+        String host = args[1];
+        int port;
+        int timeoutMs;
+        try {
+            port = Integer.parseInt(args[2].trim());
+        } catch (NumberFormatException e) {
+            System.err.println("无效的端口: " + args[2]);
+            return 2;
+        }
+        if (args.length >= 4) {
+            double sec;
+            try {
+                sec = Double.parseDouble(args[3].trim());
+            } catch (NumberFormatException e) {
+                System.err.println("无效的超时值(秒): " + args[3]);
+                return 2;
+            }
+            timeoutMs = (int) Math.round(sec * 1000.0);
+        } else {
+            timeoutMs = 10000;
+        }
+        TelnetClient.Session session;
+        try {
+            session = TelnetClient.connect(host, port, timeoutMs, null);
+        } catch (IOException e) {
+            System.err.println("连接失败: " + e.getMessage());
+            return 1;
+        }
+        System.out.println("已连接到 " + host + ":" + port + " — 输入 quit 或 exit 退出, 输入 :quit 强制结束");
+        try {
+            TelnetClient.interactiveLoop(session, System.in, new FileOutputStream(FileDescriptor.out), 2000);
+        } catch (IOException e) {
+            if (!silent) {
+                System.err.println("会话中断: " + e.getMessage());
+            }
+        } finally {
+            session.close();
+        }
+        return 0;
+    }
+
+    /**
+     * 将命令行选项应用到请求配置。
+     * <p>
+     * 覆盖: 重定向策略、SSL 验证(-k)、连接超时、整体超时(-m)、自定义 DNS(--resolve)。
+     * 未提供的项保持配置默认值。
+     */
+    private static void applyCliOptions(RequestConfig config, CurlArgParser.CliOptions options) {
+        // -L: 跟随重定向(未提供 -L 时保持 curl 默认: 不跟随)
+        config.setFollowRedirects(options.isFollowRedirects());
+        // -k: 跳过 SSL 证书验证
+        config.setInsecure(options.isInsecure());
+        // --connect-timeout / -m: 超时(毫秒)
+        if (options.getConnectTimeout() != null) {
+            config.setConnectTimeoutMs(options.getConnectTimeout().intValue());
+        }
+        if (options.getMaxTime() != null) {
+            config.setCallTimeoutMs(options.getMaxTime().intValue());
+        }
+        // --resolve: 自定义 DNS
+        if (options.getResolve() != null) {
+            config.setResolve(options.getResolve());
         }
     }
 
@@ -324,7 +501,9 @@ public class CliLauncher {
             case "time_total" -> String.format("%.3f", timing.getTotalMs() / 1000.0);
             case "time_connect" -> String.format("%.3f", timing.getTcpMs() / 1000.0);
             case "time_starttransfer" -> String.format("%.3f", timing.getTtfbMs() / 1000.0);
-            case "url_effective" -> config.getUrl() != null ? config.getUrl() : "";
+            case "url_effective" -> response.getFinalUrl() != null && !response.getFinalUrl().isBlank()
+                    ? response.getFinalUrl()
+                    : (config.getUrl() != null ? config.getUrl() : "");
             case "response_header" -> {
                 StringBuilder sb = new StringBuilder();
                 for (Header h : response.getHeaders()) {
@@ -469,10 +648,16 @@ Jcurl CLI — curl 兼容的 HTTP 客户端
       --connect-timeout SEC 连接超时 (秒)
   -m, --max-time SEC        最大请求时间 (秒)
   -k, --insecure            跳过 SSL 验证
-      --resolve HOST:PORT:ADDR  自定义 DNS 解析
+      --resolve HOST:PORT:ADDR  自定义 DNS 解析 (地址段须为 IP, IPv6 用 [::1] 括号形式)
       --url URL             显式指定 URL
   -h, --help                显示帮助信息
       --version             显示版本信息
+
+网络工具子命令 (不发起 HTTP 请求):
+  nslookup <host>           DNS 解析, 打印全部地址记录
+  ping <host> <port> [秒]    TCP 端口连通性探测 (等价 tcping)
+  tcping <host> <port> [秒]  同 ping
+  telnet <host> <port> [秒]  交互式 TCP 会话 (输入 quit/exit 退出)
 
 write-out 变量:
   %{http_code}              HTTP 状态码

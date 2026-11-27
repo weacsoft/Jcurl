@@ -202,6 +202,12 @@ public class HistoryService {
         record.setHeaders(copyHeaders(config.getHeaders()));
         record.setBody(config.getBody());
         record.setAuth(config.getAuth());
+        record.setFollowRedirects(config.isFollowRedirects());
+        record.setInsecure(config.isInsecure());
+        record.setConnectTimeoutMs(config.getConnectTimeoutMs());
+        record.setReadTimeoutMs(config.getReadTimeoutMs());
+        record.setCallTimeoutMs(config.getCallTimeoutMs());
+        record.setResolve(config.getResolve());
 
         // 响应信息
         record.setStatusCode(response.getStatusCode());

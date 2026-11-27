@@ -116,7 +116,7 @@ public class CollectionTreeView {
             }
         });
 
-        // 拖拽排序(Task: 拖拽排序)
+        // 拖拽排序
         setupDragAndDrop();
 
         VBox.setVgrow(treeView, Priority.ALWAYS);

@@ -189,7 +189,18 @@ public class ImportExportService {
                         item.setKey(f.has("key") ? f.get("key").asText() : "");
                         item.setType("file".equals(f.has("type") ? f.get("type").asText() : "") ? "file" : "text");
                         if ("file".equals(item.getType())) {
-                            item.setFilePath(f.has("src") ? f.get("src").asText() : "");
+                            JsonNode srcNode = f.get("src");
+                            if (srcNode != null && srcNode.isObject()) {
+                                // Postman v2.1 内嵌文件: src = {content: Base64, type: mime}
+                                item.setFileContent(srcNode.path("content").asText(null));
+                                item.setMimeType(srcNode.path("type").asText(null));
+                                item.setFilePath(null);
+                            } else {
+                                item.setFilePath(srcNode != null ? srcNode.asText() : "");
+                            }
+                            if (f.has("fileName")) {
+                                item.setFileName(f.get("fileName").asText());
+                            }
                         } else {
                             item.setValue(f.has("value") ? f.get("value").asText() : "");
                         }
@@ -521,7 +532,19 @@ public class ImportExportService {
                         fNode.put("key", fi.getKey());
                         if ("file".equals(fi.getType())) {
                             fNode.put("type", "file");
-                            fNode.put("src", fi.getFilePath() != null ? fi.getFilePath() : "");
+                            if (fi.getFileContent() != null) {
+                                // 内嵌文件内容使用 Postman v2.1 的对象形式
+                                ObjectNode srcObj = fNode.putObject("src");
+                                srcObj.put("content", fi.getFileContent());
+                                if (fi.getMimeType() != null) {
+                                    srcObj.put("type", fi.getMimeType());
+                                }
+                            } else {
+                                fNode.put("src", fi.getFilePath() != null ? fi.getFilePath() : "");
+                            }
+                            if (fi.getFileName() != null) {
+                                fNode.put("fileName", fi.getFileName());
+                            }
                         } else {
                             fNode.put("type", "text");
                             fNode.put("value", fi.getValue() != null ? fi.getValue() : "");

@@ -24,9 +24,20 @@ public class RequestConfig {
     private String rawContentType;
     private AuthConfig auth = new AuthConfig();
     /** 是否自动跟随重定向 (301/302/303/307/308), 默认 true */
-    private boolean followRedirects = true;
+    /** 是否自动跟随重定向, 默认 false (与 curl 一致) */
+    private boolean followRedirects = false;
     /** 是否自动附带 Cookie (从当前集合存储中匹配域名/路径), 默认 true */
     private boolean includeCookies = true;
+    /** 跳过 TLS 证书验证 (curl -k/--insecure), 默认 false */
+    private boolean insecure = false;
+    /** 连接超时毫秒数; null 表示使用引擎默认值 */
+    private Integer connectTimeoutMs;
+    /** 读取超时毫秒数; null 表示使用引擎默认值 */
+    private Integer readTimeoutMs;
+    /** 整体请求超时毫秒数 (含连接与读取); null 表示不限制 */
+    private Integer callTimeoutMs;
+    /** 自定义 DNS 解析 (curl --resolve), 格式 host:port:address; null 表示不启用 */
+    private String resolve;
 
     public RequestConfig() {
     }
@@ -131,5 +142,45 @@ public class RequestConfig {
 
     public void setIncludeCookies(boolean includeCookies) {
         this.includeCookies = includeCookies;
+    }
+
+    public boolean isInsecure() {
+        return insecure;
+    }
+
+    public void setInsecure(boolean insecure) {
+        this.insecure = insecure;
+    }
+
+    public Integer getConnectTimeoutMs() {
+        return connectTimeoutMs;
+    }
+
+    public void setConnectTimeoutMs(Integer connectTimeoutMs) {
+        this.connectTimeoutMs = connectTimeoutMs;
+    }
+
+    public Integer getReadTimeoutMs() {
+        return readTimeoutMs;
+    }
+
+    public void setReadTimeoutMs(Integer readTimeoutMs) {
+        this.readTimeoutMs = readTimeoutMs;
+    }
+
+    public Integer getCallTimeoutMs() {
+        return callTimeoutMs;
+    }
+
+    public void setCallTimeoutMs(Integer callTimeoutMs) {
+        this.callTimeoutMs = callTimeoutMs;
+    }
+
+    public String getResolve() {
+        return resolve;
+    }
+
+    public void setResolve(String resolve) {
+        this.resolve = resolve;
     }
 }

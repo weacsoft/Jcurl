@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import okhttp3.Call;
 import okhttp3.Callback;
+import okhttp3.Dns;
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -27,6 +28,9 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.FormBody;
+
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
@@ -58,7 +62,8 @@ import java.util.zip.InflaterInputStream;
  *   <li>7 种标准方法:GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS</li>
  *   <li>5 种 Body 类型:none/form-data/x-www-form-urlencoded/raw/binary</li>
  *   <li>4 种认证:none/basic/bearer/apikey</li>
- *   <li>SSL 信任所有证书(本地调试自签名场景)</li>
+ *   <li>默认执行 TLS 证书验证;insecure 配置开启后信任所有证书(对应 curl -k)</li>
+ *   <li>按请求配置覆盖连接/读取/整体超时与 --resolve 自定义 DNS</li>
  *   <li>EventListener 采集 DNS/TCP/TLS/TTFB/Total 耗时</li>
  *   <li>请求取消(通过 executionId 管理 Call 引用)</li>
  * </ul>
@@ -67,14 +72,6 @@ import java.util.zip.InflaterInputStream;
 public class HttpEngineService {
 
     private static final Logger log = LoggerFactory.getLogger(HttpEngineService.class);
-
-    /** MediaType 映射:rawType → Content-Type */
-    private static final Map<String, String> RAW_MEDIA_TYPES = Map.of(
-            "json", "application/json; charset=utf-8",
-            "xml", "application/xml; charset=utf-8",
-            "html", "text/html; charset=utf-8",
-            "text", "text/plain; charset=utf-8"
-    );
 
     private OkHttpClient client;
 
@@ -96,7 +93,7 @@ public class HttpEngineService {
 
     @PostConstruct
     public void init() {
-        client = buildHttpClient();
+        client = buildHttpClient(null, false);
     }
 
     /**
@@ -133,11 +130,7 @@ public class HttpEngineService {
         TimingEventListener listener = new TimingEventListener();
         Request request = buildRequest(config);
 
-        Call call = client.newBuilder()
-                .followRedirects(config.isFollowRedirects())
-                .eventListener(listener)
-                .build()
-                .newCall(request);
+        Call call = clientFor(config, listener).newCall(request);
 
         if (executionId != null) {
             activeCalls.put(executionId, call);
@@ -208,11 +201,7 @@ public class HttpEngineService {
         TimingEventListener listener = new TimingEventListener();
         Request request = buildRequest(finalConfig);
 
-        Call call = client.newBuilder()
-                .followRedirects(finalConfig.isFollowRedirects())
-                .eventListener(listener)
-                .build()
-                .newCall(request);
+        Call call = clientFor(finalConfig, listener).newCall(request);
 
         if (executionId != null) {
             activeCalls.put(executionId, call);
@@ -310,15 +299,9 @@ public class HttpEngineService {
                 String cookieValue = cookieService.getCookiesForUrl(config.getUrl());
                 if (cookieValue != null && !cookieValue.isEmpty()) {
                     builder.header("Cookie", cookieValue);
-                    log.info("自动附加 Cookie: {}", cookieValue);
-                } else {
-                    log.info("无匹配的 Cookie 可附加 (url={})", config.getUrl());
+                    log.debug("自动附加 Cookie: {}", cookieValue);
                 }
-            } else {
-                log.info("用户已手动设置 Cookie 头, 跳过自动附加");
             }
-        } else {
-            log.info("已禁用 Cookie 自动附带 (includeCookies=false)");
         }
 
         // 6. Body + Method
@@ -383,17 +366,21 @@ public class HttpEngineService {
                 continue;
             }
             if ("file".equals(item.getType())) {
+                // 文件 MIME: 优先使用 FormItem.mimeType,缺省 application/octet-stream
+                MediaType fileMt = item.getMimeType() != null && !item.getMimeType().isBlank()
+                        ? MediaType.parse(item.getMimeType())
+                        : MediaType.parse("application/octet-stream");
                 // 优先使用 Base64 文件内容,其次使用文件路径
                 if (item.getFileContent() != null && !item.getFileContent().isEmpty()) {
                     byte[] bytes = Base64.getDecoder().decode(item.getFileContent());
                     String name = item.getFileName() != null ? item.getFileName() : item.getKey();
                     builder.addFormDataPart(item.getKey(), name,
-                            RequestBody.create(bytes, MediaType.parse("application/octet-stream")));
+                            RequestBody.create(bytes, fileMt));
                 } else if (item.getFilePath() != null) {
                     File file = new File(item.getFilePath());
                     if (file.exists()) {
                         builder.addFormDataPart(item.getKey(), file.getName(),
-                                RequestBody.create(file, MediaType.parse("application/octet-stream")));
+                                RequestBody.create(file, fileMt));
                     }
                 }
             } else {
@@ -414,10 +401,12 @@ public class HttpEngineService {
         return builder.build();
     }
 
-    /** raw: 纯文本,按 rawType 设置 Content-Type */
+    /** raw: 纯文本,按 rawType/rawContentType 设置 Content-Type */
     private RequestBody buildRawBody(com.jcurl.plugin.model.component.RequestBody bodyConfig) {
-        String rawType = bodyConfig.getRawType() != null ? bodyConfig.getRawType() : "text";
-        String mediaType = RAW_MEDIA_TYPES.getOrDefault(rawType, "text/plain; charset=utf-8");
+        String mediaType = defaultHeaderProvider.resolveRawContentType(bodyConfig);
+        if (mediaType == null) {
+            mediaType = "text/plain; charset=utf-8";
+        }
         String content = bodyConfig.getContent() != null ? bodyConfig.getContent() : "";
         return RequestBody.create(content, MediaType.parse(mediaType));
     }
@@ -487,6 +476,8 @@ public class HttpEngineService {
             data.setStatusCode(response.code());
             data.setStatusText(response.message());
             data.setProtocol(response.protocol().toString());
+            // 最终 URL(重定向链末端), 供 %{url_effective} 等使用
+            data.setFinalUrl(response.request().url().toString());
 
             // 响应头
             Headers headers = response.headers();
@@ -575,16 +566,118 @@ public class HttpEngineService {
 
     // ==================== HttpClient 构建 ====================
 
-    /** 构建 OkHttpClient(信任所有 SSL 证书,支持本地调试) */
+    /** 引擎默认超时(毫秒) */
+    private static final long DEFAULT_CONNECT_TIMEOUT_MS = 30_000L;
+    private static final long DEFAULT_READ_TIMEOUT_MS = 60_000L;
+    private static final long DEFAULT_WRITE_TIMEOUT_MS = 60_000L;
+
+    /**
+     * 按请求配置派生 OkHttpClient。
+     * <p>
+     * 在共享客户端基础上覆盖:超时(connect/read/call)、重定向策略、
+     * --resolve 自定义 DNS、insecure(信任所有证书),并挂载本次调用的
+     * 性能采集监听器。未提供覆盖项时沿用默认配置。
+     */
+    private OkHttpClient clientFor(RequestConfig config, com.jcurl.http.TimingEventListener listener) {
+        long connectMs = config.getConnectTimeoutMs() != null
+                ? config.getConnectTimeoutMs() : DEFAULT_CONNECT_TIMEOUT_MS;
+        long readMs = config.getReadTimeoutMs() != null
+                ? config.getReadTimeoutMs() : DEFAULT_READ_TIMEOUT_MS;
+
+        OkHttpClient.Builder builder = client.newBuilder()
+                .connectTimeout(connectMs, TimeUnit.MILLISECONDS)
+                .readTimeout(readMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(DEFAULT_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .followRedirects(config.isFollowRedirects())
+                .eventListener(listener);
+        if (config.getCallTimeoutMs() != null) {
+            builder.callTimeout(config.getCallTimeoutMs(), TimeUnit.MILLISECONDS);
+        }
+        Dns dns = dnsFor(config.getResolve());
+        if (dns != null) {
+            builder.dns(dns);
+        }
+        if (config.isInsecure()) {
+            applyInsecureSsl(builder);
+        }
+        return builder.build();
+    }
+
+    /**
+     * 构建 --resolve 指定的 DNS 解析器。
+     * <p>
+     * 格式 {@code host:port:address}:对该 host 的指定端口强制解析到 address;
+     * 未匹配时回退系统默认解析。
+     *
+     * @param resolve 形如 "example.com:443:127.0.0.1" 或 "localhost:80::1"; null/空返回 null
+     * @return 自定义 Dns 实现,或 null(不启用)
+     */
+    static Dns dnsFor(String resolve) {
+        if (resolve == null || resolve.isBlank()) {
+            return null;
+        }
+        // 从右往左切两个 ':' 得到 host / port / address (支持 IPv6 address)
+        int last = resolve.lastIndexOf(':');
+        int prev = last > 0 ? resolve.lastIndexOf(':', last - 1) : -1;
+        if (last <= 0 || prev <= 0) {
+            throw new IllegalArgumentException("无效的 --resolve 值(应为 host:port:address): " + resolve);
+        }
+        String host = resolve.substring(0, prev).trim();
+        int port;
+        try {
+            port = Integer.parseInt(resolve.substring(prev + 1, last).trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("无效的 --resolve 端口: " + resolve);
+        }
+        String address = resolve.substring(last + 1).trim();
+        final InetAddress pinned;
+        try {
+            pinned = InetAddress.getByName(address);
+        } catch (UnknownHostException e) {
+            throw new IllegalArgumentException("无效的 --resolve 地址: " + address);
+        }
+
+        Dns system = Dns.SYSTEM;
+        return (hostname) -> {
+            if (hostname.equalsIgnoreCase(host)) {
+                return java.util.List.of(pinned);
+            }
+            return system.lookup(hostname);
+        };
+    }
+
+    /** 构建默认 OkHttpClient(标准 TLS 验证) */
     private OkHttpClient buildHttpClient() {
+        return buildHttpClient(null, false);
+    }
+
+    /**
+     * 构建 OkHttpClient。
+     *
+     * @param resolve  自定义 DNS 三元组, null 表示不启用
+     * @param insecure 是否信任所有证书(curl -k)
+     */
+    private OkHttpClient buildHttpClient(String resolve, boolean insecure) {
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .writeTimeout(60, TimeUnit.SECONDS)
-                .followRedirects(true)
+                .connectTimeout(DEFAULT_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(DEFAULT_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .writeTimeout(DEFAULT_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .followRedirects(false)
                 .followSslRedirects(true);
 
-        // 信任所有 SSL 证书(本地调试自签名场景)
+        Dns dns = dnsFor(resolve);
+        if (dns != null) {
+            builder.dns(dns);
+        }
+        if (insecure) {
+            applyInsecureSsl(builder);
+        }
+
+        return builder.build();
+    }
+
+    /** 为构建器安装信任所有证书的 SSL 配置 */
+    private static void applyInsecureSsl(OkHttpClient.Builder builder) {
         try {
             X509TrustManager trustAllManager = new X509TrustManager() {
                 @Override
@@ -607,7 +700,5 @@ public class HttpEngineService {
         } catch (NoSuchAlgorithmException | KeyManagementException e) {
             log.warn("SSL 信任配置失败,回退默认验证", e);
         }
-
-        return builder.build();
     }
 }

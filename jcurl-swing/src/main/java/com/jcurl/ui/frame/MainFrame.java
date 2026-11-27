@@ -23,6 +23,7 @@ import com.jcurl.ui.dialog.CookieManagerDialog;
 import com.jcurl.ui.dialog.EnvironmentDialog;
 import com.jcurl.ui.dialog.GlobalVariableDialog;
 import com.jcurl.ui.dialog.LoadTestDialog;
+import com.jcurl.ui.dialog.NetToolsDialog;
 import com.jcurl.ui.dialog.PluginManagerDialog;
 import com.jcurl.ui.panel.RequestPanel;
 import com.jcurl.ui.panel.ResponsePanel;
@@ -269,6 +270,10 @@ public class MainFrame extends JFrame {
         JMenuItem loadTestItem = new JMenuItem("性能测试...");
         loadTestItem.addActionListener(e -> openLoadTestDialog());
         toolsMenu.add(loadTestItem);
+        JMenuItem netToolsItem = new JMenuItem("网络工具...");
+        netToolsItem.setToolTipText("域名解析 / TCP 探测 / Telnet 会话");
+        netToolsItem.addActionListener(e -> openNetToolsDialog());
+        toolsMenu.add(netToolsItem);
         menuBar.add(toolsMenu);
 
         // 视图菜单
@@ -600,6 +605,11 @@ public class MainFrame extends JFrame {
         LoadTestDialog dialog = new LoadTestDialog(this, loadTestService, collectionService);
         dialog.setVisible(true);
         statusLabel.setText("性能测试窗口已打开");
+    }
+
+    private void openNetToolsDialog() {
+        NetToolsDialog dialog = new NetToolsDialog(this);
+        dialog.setVisible(true);
     }
 
     private void openCookieDialog() {

@@ -78,8 +78,11 @@ public class MainView {
     private final PluginManagerDialog pluginManagerDialog;
     private final com.jcurl.service.HistoryService historyService;
     private final com.jcurl.service.EnvironmentService environmentService;
+    private final NetworkToolsView networkToolsView;
 
     private BorderPane root;
+    private TabPane contentTabPane;
+    private Tab networkToolsTab;
     private Label statusLabel;
     private Label cookieCountLabel;
     private Label envLabel;
@@ -93,6 +96,7 @@ public class MainView {
                     EnvironmentView environmentView,
                     HistoryView historyView,
                     PerformanceTestView performanceTestView,
+                    NetworkToolsView networkToolsView,
                     ObjectMapper objectMapper,
                     ImportExportService importExportService,
                     CollectionService collectionService,
@@ -109,6 +113,7 @@ public class MainView {
         this.environmentView = environmentView;
         this.historyView = historyView;
         this.performanceTestView = performanceTestView;
+        this.networkToolsView = networkToolsView;
         this.objectMapper = objectMapper;
         this.importExportService = importExportService;
         this.collectionService = collectionService;
@@ -128,6 +133,12 @@ public class MainView {
     public void setScene(Scene scene) {
         this.scene = scene;
         setupKeyboardShortcuts();
+    }
+
+    /** 释放视图持有的资源(应用退出时调用) */
+    public void dispose() {
+        responseView.dispose();
+        networkToolsView.dispose();
     }
 
     /** 初始化数据与事件链路 */
@@ -282,7 +293,10 @@ public class MainView {
             if (darkTheme) toggleTheme();
         });
 
-        viewMenu.getItems().addAll(darkItem, lightItem);
+        MenuItem networkToolsItem = new MenuItem("网络工具");
+        networkToolsItem.setOnAction(e -> showNetworkTools());
+
+        viewMenu.getItems().addAll(darkItem, lightItem, new SeparatorMenuItem(), networkToolsItem);
 
         // 帮助菜单
         Menu helpMenu = new Menu("帮助");
@@ -393,8 +407,19 @@ public class MainView {
         Tab perfTab = new Tab("性能测试");
         perfTab.setContent(performanceTestView.getRoot());
 
-        tabPane.getTabs().addAll(apiTab, perfTab);
+        networkToolsTab = new Tab("网络工具");
+        networkToolsTab.setContent(networkToolsView.getRoot());
+
+        tabPane.getTabs().addAll(apiTab, perfTab, networkToolsTab);
+        contentTabPane = tabPane;
         return tabPane;
+    }
+
+    /** 切换到网络工具页签(供菜单调用) */
+    public void showNetworkTools() {
+        if (contentTabPane != null && networkToolsTab != null) {
+            contentTabPane.getSelectionModel().select(networkToolsTab);
+        }
     }
 
     /** 底部状态栏: 状态信息 | Cookie 计数 | 环境信息 */
