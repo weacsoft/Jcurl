@@ -67,6 +67,64 @@ class HttpEngineServiceTest {
         assertTrue(recorded.getPath().contains("size=10"));
     }
 
+    // ===== 回归: GUI 双向同步导致 query 参数重复发送 =====
+
+    @Test
+    void shouldNotDuplicateQueryParamsFromUrl() throws Exception {
+        server.enqueue(new MockResponse().setBody("ok").setResponseCode(200));
+
+        // 模拟 GUI 双向同步: URL 字符串已带 ?dup=1, params 表里又有 dup=1
+        RequestConfig config = new RequestConfig("GET", server.url("/api/test?dup=1").toString());
+        config.getParams().add(new QueryParam("dup", "1"));
+
+        httpEngine.execute(config, "test-dup");
+
+        RecordedRequest recorded = server.takeRequest();
+        // query 只由 params 重建, 不得与 URL 自带 query 叠加成 dup=1&dup=1
+        assertEquals("/api/test?dup=1", recorded.getPath());
+    }
+
+    // ===== 回归: CLI 路径 params 表为空时, URL 自带 query 必须保留 =====
+
+    @Test
+    void shouldPreserveUrlQueryWhenParamsEmpty() throws Exception {
+        server.enqueue(new MockResponse().setBody("ok").setResponseCode(200));
+
+        // CLI 路径: params 表为空, query 只存在于 URL 字符串中
+        RequestConfig config = new RequestConfig("GET", server.url("/api/test?keep=1").toString());
+
+        httpEngine.execute(config, "test-cli-query");
+
+        RecordedRequest recorded = server.takeRequest();
+        assertEquals("/api/test?keep=1", recorded.getPath());
+    }
+
+    // ===== 回归: GET 允许携带 body (构造层验证, 不丢弃) =====
+
+    @Test
+    void shouldSendGetWithBody() throws Exception {
+        // 构造层验证: GET 带 body 时引擎必须真正构造 body (不丢弃)。
+        // OkHttp 4.12.1 的 MockWebServer 服务端会拒绝 GET+body (readRequest 抛
+        // IllegalArgumentException), 故不用 execute() 端到端断言, 直接验证
+        // buildRequest 产出的 OkHttp Request 保留了 body。
+        RequestConfig config = new RequestConfig("GET", "http://127.0.0.1:1/search");
+        config.setBody(new RequestBody("raw"));
+        config.getBody().setRawType("json");
+        config.getBody().setContent("{\"query\":\"all\"}");
+
+        java.lang.reflect.Method m = HttpEngineService.class
+                .getDeclaredMethod("buildRequest", RequestConfig.class);
+        m.setAccessible(true);
+        okhttp3.Request request = (okhttp3.Request) m.invoke(httpEngine, config);
+
+        assertEquals("GET", request.method());
+        // GET/HEAD 允许携带 body: body 必须被真正构造 (不能丢弃)
+        assertNotNull(request.body(), "GET 请求的 body 不应被丢弃");
+        okio.Buffer buf = new okio.Buffer();
+        request.body().writeTo(buf);
+        assertEquals("{\"query\":\"all\"}", buf.readUtf8());
+    }
+
     @Test
     void shouldSendPostWithRawJsonBody() throws Exception {
         server.enqueue(new MockResponse().setBody("{\"result\":\"ok\"}").setResponseCode(201));

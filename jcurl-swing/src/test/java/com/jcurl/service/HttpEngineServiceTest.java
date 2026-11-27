@@ -317,22 +317,30 @@ class HttpEngineServiceTest {
     // 因此 MockWebServer 收到的是标准无 body GET, 可正常返回 200。
 
     @Test
-    void shouldDropBodyForGetRequest() throws Exception {
-        mockWebServer.enqueue(new MockResponse().setResponseCode(200).setBody("ok"));
-
+    void shouldSendGetWithBody() throws Exception {
+        // 构造层验证: GET 带 body 时引擎必须真正构造 body (不丢弃)。
+        // OkHttp 4.12.1 的 MockWebServer 服务端会拒绝 GET+body (readRequest 抛
+        // IllegalArgumentException), 故不用 execute() 端到端, 直接验证 buildRequest
+        // 产出的 OkHttp Request 保留了 body。
         RequestConfig config = new RequestConfig();
         config.setMethod("GET");
-        config.setUrl(mockWebServer.url("/search").toString());
+        config.setUrl("http://127.0.0.1:1/search");
         config.setBodyType("raw");
         config.setBodyContent("{\"query\":\"all\"}");
 
-        ResponseData response = service.execute(config);
+        java.lang.reflect.Method m = HttpEngineService.class
+                .getDeclaredMethod("buildRequest",
+                        RequestConfig.class, String.class, String.class);
+        m.setAccessible(true);
+        okhttp3.Request request = (okhttp3.Request) m.invoke(service, config, "GET",
+                config.getUrl());
 
-        assertThat(response.isSuccess()).isTrue();
-        assertThat(response.getStatusCode()).isEqualTo(200);
-        RecordedRequest recordedRequest = mockWebServer.takeRequest(2, TimeUnit.SECONDS);
-        assertThat(recordedRequest).isNotNull();
-        assertThat(recordedRequest.getMethod()).isEqualTo("GET");
+        assertThat(request.method()).isEqualTo("GET");
+        // GET/HEAD 允许携带 body: body 必须被真正构造 (不能丢弃)
+        assertThat(request.body()).isNotNull();
+        okio.Buffer buf = new okio.Buffer();
+        request.body().writeTo(buf);
+        assertThat(buf.readUtf8()).isEqualTo("{\"query\":\"all\"}");
     }
 
     // ===== 新增: 空 form-data 提交 (问题5) =====

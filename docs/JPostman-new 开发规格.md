@@ -131,7 +131,8 @@ public class HttpEngineService {
 - 重定向控制: `config.isFollowRedirects()`(**默认 false**,对应 curl 不带 `-L`;勾选/`-L` 才跟随)
 - TLS:**默认执行证书验证**;`config.isInsecure()`(对应 curl `-k`)开启后信任所有证书
 - 超时: 按请求 `connectTimeoutMs` / `readTimeoutMs` / `callTimeoutMs`(整体超时,对应 curl `--max-time`)覆盖;`--resolve` 自定义 DNS 通过 OkHttp `Dns` 注入
-- GET/HEAD 带 body: 不通过反射绕过 — 发送时**丢弃 body 并记录 warn 日志**(符合 HTTP 语义)
+- Query 参数: 保留 URL 自带 query 原样, 只追加 Params 表中键名尚未出现的项(按键名去重, 避免 GUI 双向同步把 params 写回 URL 后重复发送)
+- GET/HEAD 带 body: 作为 API 测试工具, 通过反射直接写入 `Request.Builder` 的私有字段放行 body(测试场景常见); 反射失败时回退为无 body 并记录警告。注意: OkHttp 4.12.1 的 MockWebServer 服务端会拒绝 GET/HEAD 携带 body(`readRequest` 抛 `IllegalArgumentException`), 故相关回归测试在构造层(而非端到端)验证 body 未被丢弃; 真实服务端大多忽略 GET body 并正常响应。
 - gzip/deflate 响应自动解压
 - 插件拦截器链: RequestInterceptor → 发送 → ResponseProcessor
 - 性能采集: DNS/TCP/TTFB/总时间, 存入 `ResponseData.timing`; 重定向后的最终 URL 存入 `ResponseData.finalUrl`(供 `%{url_effective}`)
@@ -497,7 +498,7 @@ public class KeyValue {
 | binary | 文件路径输入 + 浏览按钮 |
 | Auth 面板 | 4 种: none/basic/bearer/apikey; apikey 的 in 可选 header/query; 输入内容时实时刷新默认头展示 |
 | 自动重定向 | 复选框(**默认不勾选**), 勾选后跟随 301/302; 取消则返回原始重定向响应 |
-| GET/HEAD 带 body | 允许输入 body 但发送时丢弃并记录 warn 日志(符合 HTTP 语义, 不再反射绕过 OkHttp) |
+| GET/HEAD 带 body | 允许输入 body 并通过反射发送(测试工具特例; 部分服务端会忽略 GET body, MockWebServer 则拒绝) |
 | 发送按钮 | 点击后在后台线程执行, 按钮禁用 + 进度提示; 发送完成后展示响应; 支持 跳过证书校验(-k) 勾选 |
 
 ### 5.2 默认头管理

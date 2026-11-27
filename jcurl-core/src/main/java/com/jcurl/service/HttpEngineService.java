@@ -40,6 +40,7 @@ import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
@@ -304,15 +305,21 @@ public class HttpEngineService {
             }
         }
 
-        // 6. Body + Method
+        // 6. Body + Method (GET/HEAD 允许携带 body, 见 applyMethod)
         String method = config.getMethod().toUpperCase();
         RequestBody body = buildBody(config.getBody(), method);
-        builder.method(method, body);
+        applyMethod(builder, method, body);
 
         return builder.build();
     }
 
-    /** 构建 URL,拼接启用的 Query Params */
+    /**
+     * 构建请求 URL。
+     * <p>
+     * 保留 URL 自带的 query 原样(用户直接输入 ?a=1 的场景, CLI 也走这里),
+     * 只追加 Params 表中键名尚未出现在 URL query 里的项 —— 按键名去重,
+     * 避免 GUI 双向同步把 params 写回 URL 字符串后, 引擎再叠加一次导致同一参数发送两次。
+     */
     private HttpUrl buildUrl(String url, java.util.List<QueryParam> params) {
         HttpUrl parsed = HttpUrl.parse(url);
         if (parsed == null) {
@@ -324,26 +331,34 @@ public class HttpEngineService {
         }
 
         HttpUrl.Builder urlBuilder = parsed.newBuilder();
+
+        // 按键名去重: 只追加 URL query 中尚不存在的键
+        java.util.Set<String> urlQueryKeys = new java.util.HashSet<>();
+        for (String name : parsed.queryParameterNames()) {
+            urlQueryKeys.add(name.toLowerCase());
+        }
         for (QueryParam param : params) {
-            if (param.isEnabled() && param.getKey() != null && !param.getKey().isBlank()) {
+            if (param.isEnabled() && param.getKey() != null && !param.getKey().isBlank()
+                    && !urlQueryKeys.contains(param.getKey().trim().toLowerCase())) {
                 urlBuilder.addQueryParameter(param.getKey(), param.getValue());
             }
         }
         return urlBuilder.build();
     }
 
-    /** 构建请求体 */
+    /**
+     * 构建请求体。
+     * <p>
+     * 对全部方法(含 GET/HEAD)构建 body: 作为 API 测试工具, GET/HEAD 允许携带 body
+     * (测试场景常见), 由 {@link #applyMethod} 通过反射让 OkHttp 放行。
+     */
     private RequestBody buildBody(com.jcurl.plugin.model.component.RequestBody bodyConfig, String method) {
-        // GET / HEAD 不能有 body
-        if ("GET".equals(method) || "HEAD".equals(method)) {
-            return null;
-        }
-
         String type = bodyConfig.getType();
         if (type == null || "none".equals(type)) {
-            return RequestBody.create("", null);
+            // POST/PUT/PATCH 用空 body (OkHttp 要求非 null); 其余方法无 body
+            boolean needsEmptyBody = "POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method);
+            return needsEmptyBody ? RequestBody.create("", null) : null;
         }
-
         switch (type) {
             case "form-data":
                 return buildMultipartBody(bodyConfig);
@@ -355,6 +370,38 @@ public class HttpEngineService {
                 return buildBinaryBody(bodyConfig);
             default:
                 return RequestBody.create("", null);
+        }
+    }
+
+    /**
+     * 设置 HTTP 方法与 body。
+     * <p>
+     * OkHttp 的 {@link Request.Builder#method(String, RequestBody)} 不允许 GET/HEAD 携带 body
+     * (会抛 {@link IllegalArgumentException})。作为 API 测试工具, GET/HEAD 允许携带 body
+     * (部分测试场景会构造带 body 的 GET/HEAD 请求), 因此这里通过反射直接写入
+     * {@code Request.Builder} 的 {@code method}/{@code body} 私有字段, 绕过该限制。
+     * 反射失败时回退为不带 body 发送并记录警告。
+     */
+    private void applyMethod(Request.Builder requestBuilder, String method, RequestBody requestBody) {
+        boolean bodyRestricted = "GET".equals(method) || "HEAD".equals(method);
+        if (!bodyRestricted) {
+            requestBuilder.method(method, requestBody);
+            return;
+        }
+        if (requestBody == null) {
+            requestBuilder.method(method, null);
+            return;
+        }
+        try {
+            Field methodField = Request.Builder.class.getDeclaredField("method");
+            methodField.setAccessible(true);
+            methodField.set(requestBuilder, method);
+            Field bodyField = Request.Builder.class.getDeclaredField("body");
+            bodyField.setAccessible(true);
+            bodyField.set(requestBuilder, requestBody);
+        } catch (Exception e) {
+            log.warn("GET/HEAD 反射设置 body 失败, 回退为无 body: {}", e.getMessage());
+            requestBuilder.method(method, null);
         }
     }
 

@@ -33,6 +33,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -430,10 +431,18 @@ public class HttpEngineService {
         HttpUrl.Builder urlBuilder = httpUrl.newBuilder();
 
         // 1. 拼接 query 参数 (enabled=true)
+        // 保留 URL 自带的 query 原样(用户直接输入 ?a=1 的场景), 只追加 Params 表中
+        // 键名尚未出现在 URL query 里的项 —— 按键名去重, 避免 GUI 双向同步把 params
+        // 写回 URL 字符串后, 引擎再叠加一次导致同一参数发送两次。
         List<KeyValue> params = config.getParams();
         if (params != null) {
+            java.util.Set<String> urlQueryKeys = new java.util.HashSet<>();
+            for (String name : httpUrl.queryParameterNames()) {
+                urlQueryKeys.add(name.toLowerCase());
+            }
             for (KeyValue param : params) {
-                if (param.isEnabled() && param.getKey() != null) {
+                if (param.isEnabled() && param.getKey() != null && !param.getKey().trim().isEmpty()
+                        && !urlQueryKeys.contains(param.getKey().trim().toLowerCase())) {
                     urlBuilder.addQueryParameter(param.getKey(),
                             param.getValue() != null ? param.getValue() : "");
                 }
@@ -539,9 +548,8 @@ public class HttpEngineService {
      * raw: 原始文本, Content-Type 优先取 {@link RequestConfig#getRawContentType()},
      *      其次从 headers 解析, 默认 application/json。
      * binary: 文件, Content-Type 为 application/octet-stream。
-     * <p>
-     * GET/HEAD 方法不支持请求体: 即便用户显式选择了 body 类型 (非 none) 也构建 body,
-     * 由 {@link #applyMethod} 在发送前丢弃并记录警告 (OkHttp 禁止 GET/HEAD 携带 body)。
+     * 对全部方法(含 GET/HEAD)构建 body: 作为 API 测试工具, GET/HEAD 允许携带 body
+     * (测试场景常见), 由 {@link #applyMethod} 通过反射让 OkHttp 放行。
      */
     private RequestBody buildBody(RequestConfig config, String method) throws IOException {
         String bodyType = config.getBodyType();
@@ -747,17 +755,32 @@ public class HttpEngineService {
      * 设置 HTTP 方法与 body。
      * <p>
      * OkHttp 的 {@link Request.Builder#method(String, RequestBody)} 不允许 GET/HEAD 携带 body
-     * (会抛 IllegalArgumentException)。当方法为 GET/HEAD 且请求携带 body 时, 丢弃 body 按无 body
-     * 发送, 并记录一条警告日志。
+     * (会抛 {@link IllegalArgumentException})。作为 API 测试工具, GET/HEAD 允许携带 body
+     * (部分测试场景会构造带 body 的 GET/HEAD 请求), 因此这里通过反射直接写入
+     * {@code Request.Builder} 的 {@code method}/{@code body} 私有字段, 绕过该限制。
+     * 反射失败时回退为不带 body 发送并记录警告。
      */
     private void applyMethod(Request.Builder requestBuilder, String method, RequestBody requestBody) {
         boolean bodyRestricted = "GET".equals(method) || "HEAD".equals(method);
-        if (bodyRestricted && requestBody != null) {
-            log.warn("GET/HEAD 请求不支持请求体, 请求体已忽略");
+        if (!bodyRestricted) {
+            requestBuilder.method(method, requestBody);
+            return;
+        }
+        if (requestBody == null) {
             requestBuilder.method(method, null);
             return;
         }
-        requestBuilder.method(method, requestBody);
+        try {
+            Field methodField = Request.Builder.class.getDeclaredField("method");
+            methodField.setAccessible(true);
+            methodField.set(requestBuilder, method);
+            Field bodyField = Request.Builder.class.getDeclaredField("body");
+            bodyField.setAccessible(true);
+            bodyField.set(requestBuilder, requestBody);
+        } catch (Exception e) {
+            log.warn("GET/HEAD 反射设置 body 失败, 回退为无 body: {}", e.getMessage());
+            requestBuilder.method(method, null);
+        }
     }
 
     /**
