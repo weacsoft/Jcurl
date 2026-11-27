@@ -3,7 +3,6 @@ package com.jcurl.service;
 import com.jcurl.model.KeyValue;
 import com.jcurl.model.Variable;
 import com.jcurl.model.dto.RequestConfig;
-import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
@@ -33,7 +32,6 @@ import java.util.regex.Pattern;
  * <p>
  * 普通变量语法: {{variableName}}
  */
-@Service
 public class VariableResolver {
 
     /** 匹配 {{key}} / {{ key }} 形式的变量占位符 */

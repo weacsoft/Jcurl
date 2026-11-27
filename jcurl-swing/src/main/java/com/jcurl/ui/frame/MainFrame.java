@@ -34,7 +34,6 @@ import com.jcurl.util.PostmanImporter;
 import net.miginfocom.swing.MigLayout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import javax.swing.AbstractAction;
 import javax.swing.ButtonGroup;
@@ -89,7 +88,6 @@ import java.util.Map;
  *   <li>保存请求: 将 RequestPanel.buildConfig() 同步到当前 RequestNode 并 collectionService.updateRequest()</li>
  * </ul>
  */
-@Component
 public class MainFrame extends JFrame {
 
     private static final Logger log = LoggerFactory.getLogger(MainFrame.class);
@@ -98,7 +96,8 @@ public class MainFrame extends JFrame {
 
     // ===== 注入的服务 =====
     private final transient CollectionService collectionService;
-    private final transient HttpEngineService httpEngineService;
+    /** HTTP 引擎供应商: 引擎延迟构造 (首次取用时才触发 OkHttp 类加载), 避免拖慢启动 */
+    private final transient java.util.function.Supplier<HttpEngineService> httpEngineSupplier;
     private final transient LoadTestService loadTestService;
     private final transient EnvironmentService environmentService;
     private final transient HistoryService historyService;
@@ -136,7 +135,7 @@ public class MainFrame extends JFrame {
     private RequestNode currentRequestNode;
 
     public MainFrame(CollectionService collectionService,
-                     HttpEngineService httpEngineService,
+                     java.util.function.Supplier<HttpEngineService> httpEngineSupplier,
                      LoadTestService loadTestService,
                      EnvironmentService environmentService,
                      HistoryService historyService,
@@ -150,7 +149,7 @@ public class MainFrame extends JFrame {
                      ResponsePanel responsePanel) {
         super("Jcurl");
         this.collectionService = collectionService;
-        this.httpEngineService = httpEngineService;
+        this.httpEngineSupplier = httpEngineSupplier;
         this.loadTestService = loadTestService;
         this.environmentService = environmentService;
         this.historyService = historyService;
@@ -166,6 +165,7 @@ public class MainFrame extends JFrame {
         this.methodCombo = new JComboBox<>(METHODS);
         this.methodCombo.setEditable(true);
         this.urlField = new JTextField();
+        long tCtor = System.nanoTime();
         this.sendButton = new JButton("发送");
         this.cancelButton = new JButton("取消");
         this.saveButton = new JButton("保存请求");
@@ -200,10 +200,18 @@ public class MainFrame extends JFrame {
         setupSidebarCallbacks();
         setupKeyboardShortcuts();
 
-        // 插件已由 PluginManager @PostConstruct 异步加载,无需重复调用
+        // 插件已由 AppContext 装配时启动的 PluginManager 异步加载,无需重复调用
+        // [boot] 启动分段计时: 数据加载 (集合/环境/历史) 与 UI 构建分别计量
+        log.info("[boot] 主窗口 UI 构建完成: {} ms", (System.nanoTime() - tCtor) / 1_000_000);
+        long tUi = System.nanoTime();
         refreshEnvironmentCombo();
+        log.info("[boot] 环境下拉刷新: {} ms", (System.nanoTime() - tUi) / 1_000_000);
+        long tTree = System.nanoTime();
         sidebarPanel.refreshTree();
+        log.info("[boot] 集合树刷新: {} ms", (System.nanoTime() - tTree) / 1_000_000);
+        long tHist = System.nanoTime();
         sidebarPanel.refreshHistory();
+        log.info("[boot] 历史记录刷新: {} ms", (System.nanoTime() - tHist) / 1_000_000);
         updateCookieStatus();
 
         // 视图: 同步主题菜单选中状态
@@ -474,7 +482,7 @@ public class MainFrame extends JFrame {
         SwingWorker<ResponseData, Void> worker = new SwingWorker<ResponseData, Void>() {
             @Override
             protected ResponseData doInBackground() {
-                return httpEngineService.execute(finalConfig);
+                return httpEngineSupplier.get().execute(finalConfig);
             }
 
             @Override
@@ -508,7 +516,7 @@ public class MainFrame extends JFrame {
     }
 
     private void cancelRequest() {
-        httpEngineService.cancelCurrentRequest();
+        httpEngineSupplier.get().cancelCurrentRequest();
         statusLabel.setText("已请求取消");
     }
 
@@ -684,7 +692,7 @@ public class MainFrame extends JFrame {
 
     private void showAbout() {
         JOptionPane.showMessageDialog(this,
-                "Jcurl\n\nHTTP API 测试工具\n集合文件 (JSON) + 文件夹/请求树\n\n技术栈: Java 8 + Spring Boot 2.7 + OkHttp + Swing",
+                "Jcurl\n\nHTTP API 测试工具\n集合文件 (JSON) + 文件夹/请求树\n\n技术栈: Java 8 + OkHttp + FlatLaf + Swing",
                 "关于", JOptionPane.INFORMATION_MESSAGE);
     }
 

@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jcurl.model.Variable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -19,7 +17,6 @@ import java.util.List;
  * 所有全局变量保存在单个 globals.json 文件中, 使用 {@link GlobalVariableData} 包装对象承载列表。
  * 文件不存在或解析失败时返回空列表, 不抛异常, 记录 warn 日志。
  */
-@Component
 public class GlobalVariableStore {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalVariableStore.class);
@@ -28,7 +25,7 @@ public class GlobalVariableStore {
     private final Path globalsFile;
 
     public GlobalVariableStore(ObjectMapper objectMapper,
-                               @Qualifier("dataDirPath") Path dataDir) {
+                               Path dataDir) {
         this.objectMapper = objectMapper;
         this.globalsFile = dataDir.resolve("globals.json");
     }

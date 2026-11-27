@@ -41,7 +41,7 @@ import java.util.List;
 /**
  * 环境管理对话框 — 管理多套环境及其变量。
  * <p>
- * 非 Spring 管理的组件, 由 MainFrame 通过 new 创建, 构造时传入依赖。
+ * 由 MainFrame 通过 new 创建, 构造时传入依赖。
  * 模态显示 (setModal(true)), 关闭后由调用方刷新环境下拉框。
  * <p>
  * 适配: 环境以 EnvironmentFile 表示, 变量以 List&lt;Variable&gt; 存储,

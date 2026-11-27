@@ -3,7 +3,6 @@ package com.jcurl.ui.panel;
 import com.jcurl.model.KeyValue;
 import com.jcurl.service.VariableResolver;
 import net.miginfocom.swing.MigLayout;
-import org.springframework.stereotype.Component;
 
 import javax.swing.DefaultCellEditor;
 import javax.swing.JButton;
@@ -54,7 +53,6 @@ import java.util.List;
  * 可通过 {@link #setKeySuggestions(String[])} 为 Key 列设置下拉建议。
  * 可通过 {@link #setVariableHint(boolean)} 显示变量使用提示。
  */
-@Component
 public class KeyValueTablePanel extends JPanel {
 
     private static final String[] COLUMN_NAMES = {"", "键", "值", "描述"};

@@ -28,7 +28,7 @@ Jcurl is a desktop HTTP API client inspired by Postman, with a curl-compatible C
 | `jcurl-plugin-api` | Shared plugin API (JDK 8) | JDK 8, Jackson annotations |
 | `jcurl-core` | Core backend + CLI | SpringBoot 3.5, JDK 17, OkHttp, Jackson |
 | `jcurl-javafx` | Modern GUI (Win11+) | JavaFX 25, RichTextFX, Win11 Fluent design, JDK 21 |
-| `jcurl-swing` | Legacy GUI (Win7+) | Swing, FlatLaf, SpringBoot 2.7, JDK 8 |
+| `jcurl-swing` | Legacy GUI (Win7+) | Swing, FlatLaf, JDK 8 (no Spring) |
 | `jcurl-plugin-demo` | Demo JAR plugin | JDK 8 |
 
 > **Plugin compatibility**: Plugins are identical across all versions (Swing/JavaFX/CLI). One `.java` or `.jar` plugin file works everywhere without modification.
@@ -207,7 +207,7 @@ Jcurl 是一个受 Postman 启发的桌面 HTTP API 客户端，同时提供 cur
 | `jcurl-plugin-api` | 共享插件 API (JDK 8) | JDK 8, Jackson annotations |
 | `jcurl-core` | 核心后端 + CLI 命令行 | SpringBoot 3.5, JDK 17, OkHttp, Jackson |
 | `jcurl-javafx` | 新版图形界面 (Win11+) | JavaFX 25, RichTextFX, Win11 Fluent 风格, JDK 21 |
-| `jcurl-swing` | 旧版图形界面 (Win7+) | Swing, FlatLaf, SpringBoot 2.7, JDK 8 |
+| `jcurl-swing` | 旧版图形界面 (Win7+) | Swing, FlatLaf, JDK 8 (无 Spring) |
 | `jcurl-plugin-demo` | JAR 插件示例 | JDK 8 |
 
 > **插件兼容性**：插件在所有版本（Swing/JavaFX/CLI）中完全一致，同一个 `.java` 或 `.jar` 插件文件无需任何修改即可在所有版本运行。

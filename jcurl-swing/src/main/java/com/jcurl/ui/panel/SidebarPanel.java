@@ -7,7 +7,6 @@ import com.jcurl.model.HistoryRecord;
 import com.jcurl.model.RequestNode;
 import com.jcurl.service.CollectionService;
 import com.jcurl.service.HistoryService;
-import org.springframework.stereotype.Component;
 
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
@@ -57,7 +56,6 @@ import java.util.function.Consumer;
  *   <li>{@link #setOnTreeModified(Runnable)}: 树结构修改后触发</li>
  * </ul>
  */
-@Component
 public class SidebarPanel extends JPanel {
 
     private final transient CollectionService collectionService;
@@ -202,6 +200,7 @@ public class SidebarPanel extends JPanel {
      */
     public void refreshTree() {
         SwingUtilities.invokeLater(() -> {
+            long t = System.currentTimeMillis();
             treeRoot.removeAllChildren();
             collectionMap.clear();
 
@@ -221,6 +220,9 @@ public class SidebarPanel extends JPanel {
             for (int i = 0; i < tree.getRowCount(); i++) {
                 tree.expandRow(i);
             }
+            org.slf4j.LoggerFactory.getLogger(SidebarPanel.class)
+                    .info("[boot] 集合树构建: {} ms ({} 个集合)",
+                            System.currentTimeMillis() - t, collectionMap.size());
         });
     }
 
@@ -246,6 +248,7 @@ public class SidebarPanel extends JPanel {
      */
     public void refreshHistory() {
         SwingUtilities.invokeLater(() -> {
+            long t = System.currentTimeMillis();
             historyListModel.clear();
             List<HistoryRecord> all = historyService.getAllHistory();
             if (all != null) {
@@ -253,6 +256,9 @@ public class SidebarPanel extends JPanel {
                     historyListModel.addElement(h);
                 }
             }
+            org.slf4j.LoggerFactory.getLogger(SidebarPanel.class)
+                    .info("[boot] 历史列表填充: {} ms ({} 条)",
+                            System.currentTimeMillis() - t, historyListModel.size());
         });
     }
 

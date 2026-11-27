@@ -157,7 +157,7 @@ JPostman 目前已知的 ADR 候选:
 
 ### JPostman 的测试策略
 
-- Service 层: JUnit 5 + Spring Boot Test,测试业务逻辑行为
+- Service 层: JUnit 5 + Mockito (jcurl-swing 测试不依赖 Spring;core 侧如使用 Spring 可加 Spring Boot Test),测试业务逻辑行为
 - HTTP 引擎: 用 MockWebServer 模拟目标服务器,不依赖外部 API
 - 变量解析: 纯单元测试,验证 `{{key}}` 替换逻辑和多级查找
 - Swing 界面: 暂不强制自动化测试,以手动验证为主(简易项目定位);关键交互逻辑可提取到独立类中做单元测试

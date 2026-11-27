@@ -41,7 +41,7 @@ import java.util.List;
 /**
  * 性能测试对话框 — 配置测试参数、启动测试、查看实时监控和最终结果。
  * <p>
- * 非 Spring 管理的组件, 由 MainFrame 通过 new 创建, 构造时传入
+ * 由 MainFrame 通过 new 创建, 构造时传入
  * {@link LoadTestService} 和 {@link CollectionService}。
  * 非模态显示 (setModal(false)), 允许测试在后台运行时用户继续操作主窗口。
  * <p>

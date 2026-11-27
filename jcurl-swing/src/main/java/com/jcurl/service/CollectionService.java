@@ -7,7 +7,6 @@ import com.jcurl.model.RequestNode;
 import com.jcurl.service.store.CollectionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +23,6 @@ import java.util.List;
  * - auth: 集合下所有请求默认使用的认证 (请求可覆盖)
  * - variables: 集合级变量
  */
-@Service
 public class CollectionService {
 
     private static final Logger log = LoggerFactory.getLogger(CollectionService.class);

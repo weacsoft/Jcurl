@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jcurl.model.CollectionFile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -21,7 +19,6 @@ import java.util.List;
  * 文件名由集合名称安全化后生成 (非字母数字汉字字符替换为下划线)。
  * 文件不存在或解析失败时返回 null/空列表, 不抛异常, 记录 warn 日志。
  */
-@Component
 public class CollectionStore {
 
     private static final Logger log = LoggerFactory.getLogger(CollectionStore.class);
@@ -30,7 +27,7 @@ public class CollectionStore {
     private final Path collectionsDir;
 
     public CollectionStore(ObjectMapper objectMapper,
-                           @Qualifier("dataDirPath") Path dataDir) {
+                           Path dataDir) {
         this.objectMapper = objectMapper;
         this.collectionsDir = dataDir.resolve("collections");
     }

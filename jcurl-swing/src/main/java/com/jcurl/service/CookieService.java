@@ -3,9 +3,6 @@ package com.jcurl.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.net.URL;
@@ -31,9 +28,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * 存储: 当前集合内按域名分组, 同域名内按 cookie name 存储, 同名 cookie 覆盖。
  * 支持增删改查 (CRUD), 供界面层以树形表格方式管理。
  * <p>
- * 无参构造用于测试 (持久化禁用); Spring 通过带参构造注入 ObjectMapper 与数据目录启用持久化。
+ * 无参构造用于测试 (持久化禁用); AppContext 通过带参构造注入 ObjectMapper 与数据目录启用持久化。
  */
-@Service
 public class CookieService {
 
     private static final Logger log = LoggerFactory.getLogger(CookieService.class);
@@ -57,9 +53,8 @@ public class CookieService {
         this.cookiesDir = null;
     }
 
-    /** Spring 注入构造: 启用按集合的 JSON 文件持久化。 */
-    @Autowired(required = false)
-    public CookieService(ObjectMapper objectMapper, @Qualifier("dataDirPath") Path dataDir) {
+    /** 带参构造: 启用按集合的 JSON 文件持久化 (由 AppContext 手动调用)。 */
+        public CookieService(ObjectMapper objectMapper, Path dataDir) {
         this.objectMapper = objectMapper;
         this.cookiesDir = dataDir != null ? dataDir.resolve("cookies") : null;
     }

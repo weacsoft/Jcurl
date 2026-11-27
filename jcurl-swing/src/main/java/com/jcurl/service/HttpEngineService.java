@@ -23,7 +23,6 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
@@ -70,7 +69,6 @@ import java.util.zip.InflaterInputStream;
  *   <li>请求执行后自动存储 Set-Cookie 并记录历史</li>
  * </ul>
  */
-@Service
 public class HttpEngineService {
 
     private static final Logger log = LoggerFactory.getLogger(HttpEngineService.class);

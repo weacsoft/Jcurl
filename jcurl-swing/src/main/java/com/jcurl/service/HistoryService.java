@@ -8,7 +8,6 @@ import com.jcurl.service.store.HistoryStore;
 import com.jcurl.service.store.SettingsStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -22,7 +21,6 @@ import java.util.Map;
  * 基于 JSON 文件存储, 记录、查询、删除请求执行历史。
  * 响应体超过 1MB 时截断存储, 历史记录默认保留最近 500 条 (可配置)。
  */
-@Service
 public class HistoryService {
 
     private static final Logger log = LoggerFactory.getLogger(HistoryService.class);

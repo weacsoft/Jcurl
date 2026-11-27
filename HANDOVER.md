@@ -17,7 +17,7 @@ Jcurl(Swing 模块)是一款基于 Java 的轻量级、纯本地、低内存占�
 |------|------|------|
 | GUI 框架 | Swing + FlatLaf | FlatLaf 3.8 |
 | 布局管理器 | MigLayout | 11.5.2 |
-| IoC 容器 | SpringBoot (非 Web 模式) | 2.7.18 |
+| 依赖装配 | AppContext 手动工厂 (2026-11 起无 Spring) | 替代原 SpringBoot 2.7.18 容器 |
 | HTTP 客户端 | OkHttp | 4.12.1 |
 | JSON 处理 | Jackson + jsr310 | 2.13.5 |
 | 编译目标 | `--release 8` (JRE 8 兼容) | JDK 11 开发 |
@@ -27,7 +27,7 @@ Jcurl(Swing 模块)是一款基于 Java 的轻量级、纯本地、低内存占�
 ### 硬性约束
 - **必须兼容 Windows 7 和 Windows Server 2012**
 - Swing + FlatLaf（不用 JavaFX，避免 JDK 版本绑定）
-- SpringBoot 2.7（不用 3.x，支持 JDK 8/11）
+- 无 Spring 依赖 (2026-11 去 Spring 化: AppContext 手动装配; 保留 spring-boot-maven-plugin 仅用于 fat-jar 打包)
 - 使用 `javax.persistence.*` 而非 `jakarta.*`（虽然当前已移除 JPA，但如需引入注意此点）
 - `Path.of()` 是 Java 11+，必须用 `Paths.get()`
 - `sorter.setSortKey()` 不存在于 Java 8，用 `sorter.setSortKeys(Collections.singletonList(...))`
@@ -65,7 +65,7 @@ D:\0code\Java\JCurl\
 │   └── src/main/java/com/jcurl/
 │       ├── JcurlApplication.java              # 启动类
 │       ├── config/
-│       │   └── JcurlConfig.java               # @SpringBootApplication + ObjectMapper Bean
+│       │   └── AppContext.java                # 手动装配工厂 (替代原 JcurlConfig / Spring 容器)
 │       ├── model/
 │       │   ├── KeyValue.java                  # 键值对 (key/value/description/enabled)
 │       │   ├── Variable.java                  # 变量 (增加 secret 字段)

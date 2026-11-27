@@ -4,14 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.formdev.flatlaf.FlatDarculaLaf;
 import com.formdev.flatlaf.FlatIntelliJLaf;
 import com.formdev.flatlaf.FlatLaf;
-import com.jcurl.config.JcurlConfig;
+import com.jcurl.config.AppContext;
 import com.jcurl.model.Settings;
 import com.jcurl.ui.frame.MainFrame;
+import com.jcurl.ui.panel.RequestPanel;
+import com.jcurl.ui.panel.ResponsePanel;
+import com.jcurl.ui.panel.SidebarPanel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.WebApplicationType;
-import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.context.ConfigurableApplicationContext;
 
 import javax.swing.SwingUtilities;
 import javax.swing.UIDefaults;
@@ -24,14 +24,15 @@ import java.nio.file.Paths;
 /**
  * Jcurl 启动类。
  * <p>
- * 同时承担 SpringBoot 容器引导和 Swing 窗口创建两个职责。
+ * 手动装配所有单例 (AppContext) 并创建 Swing 窗口, 不再依赖 Spring 容器。
  * <p>
  * 启动流程:
- * 1. 设置 FlatLaf 外观 (在创建任何 Swing 组件之前)
- * 2. 确保数据目录存在 (./.api-client/)
- * 3. 以非 Web 模式启动 SpringBoot 容器
- * 4. 在 EDT 中从容器获取 MainFrame 并显示
- * 5. 注册关闭钩子, 窗口关闭时优雅关闭 SpringBoot
+ * 1. 后台预热 Jackson 类加载 (与外观初始化并行)
+ * 2. 设置 FlatLaf 外观 (在创建任何 Swing 组件之前)
+ * 3. 确保数据目录存在 (./.api-client/)
+ * 4. 手动装配所有单例 (AppContext), 并在后台预热 OkHttp 引擎
+ * 5. 在 EDT 中创建 UI 面板与主窗口并显示
+ * 6. 注册关闭钩子
  */
 public class JcurlApplication {
 
@@ -41,7 +42,7 @@ public class JcurlApplication {
     private static final String DATA_DIR_NAME = ".api-client";
 
     /**
-     * 解析数据目录路径 (在 Spring 上下文启动前使用)。
+     * 解析数据目录路径 (在 AppContext 装配前使用)。
      * <p>
      * 优先级:
      * 1. 系统属性 jcurl.data-dir
@@ -50,7 +51,7 @@ public class JcurlApplication {
      *
      * @return 数据目录路径
      */
-    private static Path resolveDataDir() {
+    public static Path resolveDataDir() {
         String sysProp = System.getProperty("jcurl.data-dir");
         if (sysProp != null && !sysProp.trim().isEmpty()) {
             return Paths.get(sysProp);
@@ -63,34 +64,52 @@ public class JcurlApplication {
     }
 
     public static void main(String[] args) {
+        final long t0 = System.nanoTime();
+        // 0. 后台预热 Jackson 类加载 (与后面的 FlatLaf 初始化并行, 不阻塞)
+        AppContext.prewarmJackson();
+
         // 1. 设置 FlatLaf 外观 (必须在创建任何 Swing 组件之前)
         setupLookAndFeel();
+        log.info("[boot] FlatLaf 初始化完成: {} ms", (System.nanoTime() - t0) / 1_000_000);
 
         // 2. 确保用户数据目录结构存在
         ensureUserDataDirs();
+        log.info("[boot] 数据目录就绪: {} ms", (System.nanoTime() - t0) / 1_000_000);
 
-        // 3. 启动 SpringBoot 容器 (非 Web 模式, Swing 需要 non-headless)
-        ConfigurableApplicationContext context =
-                new SpringApplicationBuilder(JcurlConfig.class)
-                        .web(WebApplicationType.NONE)
-                        .headless(false)
-                        .run(args);
+        // 3. 手动装配所有单例 (替代 Spring 容器, 省去 ~1.9s 启动开销)
+        AppContext ctx = AppContext.create();
+        ctx.prewarmEngine(); // 后台线程预加载 OkHttp/Kotlin 类, 不阻塞启动
+        log.info("[boot] 依赖装配完成: {} ms", (System.nanoTime() - t0) / 1_000_000);
 
         // 4. 注册关闭钩子
-        Runtime.getRuntime().addShutdownHook(new Thread(context::close));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            log.info("Jcurl 退出");
+        }, "shutdown-hook"));
 
-        // 5. 在 EDT 中创建并显示主窗口
+        // 5. 在 EDT 中创建 UI 面板与主窗口
         SwingUtilities.invokeLater(() -> {
-            MainFrame mainFrame = context.getBean(MainFrame.class);
+            long t1 = System.nanoTime();
+            RequestPanel requestPanel = new RequestPanel(
+                    ctx.variableResolver, ctx.objectMapper,
+                    ctx.defaultHeaderProvider, ctx.cookieService);
+            ResponsePanel responsePanel = new ResponsePanel(ctx.objectMapper);
+            SidebarPanel sidebarPanel = new SidebarPanel(
+                    ctx.collectionService, ctx.historyService);
+            MainFrame mainFrame = new MainFrame(
+                    ctx.collectionService, ctx::getHttpEngineService, ctx.loadTestService,
+                    ctx.environmentService, ctx.historyService, ctx.variableResolver,
+                    ctx.cookieService, ctx.objectMapper, ctx.settingsStore,
+                    ctx.pluginManager, sidebarPanel, requestPanel, responsePanel);
+            log.info("[boot] MainFrame 构造完成 (含侧边栏数据加载): {} ms", (System.nanoTime() - t1) / 1_000_000);
             mainFrame.setVisible(true);
+            log.info("[boot] 窗口已显示: {} ms (累计)", (System.nanoTime() - t0) / 1_000_000);
         });
     }
 
     /**
      * 启动时设置 FlatLaf 外观。
      * <p>
-     * 由于此时 Spring 上下文尚未启动, 无法使用 {@code SettingsStore} (Spring Bean),
-     * 因此直接读取 {@code .api-client/settings.json}:
+     * 此时 AppContext 尚未装配, 直接读取 {@code .api-client/settings.json}:
      * <ul>
      *   <li>theme = "dark" → 使用 FlatDarculaLaf, 否则使用 FlatIntelliJLaf</li>
      *   <li>fontSize &gt; 0 → 覆盖 FlatLaf 默认字体大小</li>

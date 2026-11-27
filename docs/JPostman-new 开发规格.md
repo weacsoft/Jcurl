@@ -36,7 +36,7 @@ JCurl/(Git 仓库根目录,D:\0code\Java\JCurl)
 │       │                      EnvironmentService / CollectionService / HistoryService ...)
 │       ├── model/  config/  store/  plugin/  perf/  http/
 │       └── AppConfig.java    (@SpringBootApplication, scanBasePackages=com.jcurl)
-├── jcurl-swing/              (Swing 界面, JDK 8 / Win7 兼容, Spring Boot 2.7.18)
+├── jcurl-swing/              (Swing 界面, JDK 8 / Win7 兼容, 纯手动装配, 无 Spring)
 │   └── src/main/java/com/jcurl/
 │       ├── JcurlApplication.java  config/JcurlConfig.java
 │       ├── model/  service/(含自有 HttpEngineService 副本)  store/  plugin/  util/
@@ -58,7 +58,7 @@ jcurl-javafx ──→  jcurl-core ──→  jcurl-plugin-api
 jcurl-plugin-demo ──→  jcurl-plugin-api
 ```
 
-各 UI 模块各自启动独立的 Spring 容器,不存在共享上下文(见 §2.3)。
+各 UI 模块各自独立装配,不存在共享上下文(见 §2.3)。
 
 ### 2.2 核心层约束
 
@@ -66,11 +66,11 @@ jcurl-plugin-demo ──→  jcurl-plugin-api
 
 注意:`jcurl-swing` 为保持 JDK 8 兼容,自带一份 `service/`、`model/` 代码副本(与 core 同源但独立编译),不依赖 `jcurl-core`;两者的共享部分通过 `jcurl-plugin-api` 对齐(请求 DTO / 插件 API / 网络工具)。
 
-### 2.3 Spring 上下文
+### 2.3 依赖装配
 
-两个 UI 版**各自启动独立的 Spring 容器,不共享上下文**:
+两个 UI 版的装配方式独立,互不共享上下文:
 
-- Swing 版:`jcurl-swing` 的 `JcurlApplication.main()` 用 `SpringApplicationBuilder(JcurlConfig.class)` 启动 Spring Boot 2.7.18 容器(非 Web、非 headless),在 EDT 中取 `MainFrame` Bean 显示窗口。
+- Swing 版:`jcurl-swing` 的 `JcurlApplication.main()` 不调用任何容器:由 `AppContext.create()` 手动装配全部单例(2026-11 起已去除 Spring 依赖,启动时间减半),并在后台线程预热 Jackson 与 OkHttp 类加载,最后在 EDT 中直接 `new MainFrame(...)` 显示窗口。
 - JavaFX 版:`jcurl-javafx` 的 `JcurlApplication.main()` 用 `SpringApplicationBuilder(AppConfig.class)` 启动 Spring Boot 3.5.16 容器,再 `launch()` 启动 JavaFX;`start()` 从容器取 `MainView` Bean,`stop()` 释放视图资源并关闭容器。
 
 core 层的 Service 全部用 `@Service` / `@Component` 注册,启动时通过 `@ComponentScan("com.jcurl")` 扫描。JavaFX 版启动代码示例:
@@ -670,7 +670,7 @@ Jcurl JavaFX 版需要实现的 UI 组件, 对应 Swing 版的每个 Panel/Dialo
 
 ## 7. 打包方式
 
-两个 UI 版是独立 Maven 模块,各自产出 Spring Boot fat-jar,无需 Profile 切换。
+两个 UI 版是独立 Maven 模块,各自产出可执行 fat-jar(spring-boot-maven-plugin 打包格式,BOOT-INF 布局供插件系统使用),无需 Profile 切换。
 
 ### 7.1 Win7 版(Swing, JDK 8)
 
@@ -703,7 +703,7 @@ mvn -pl jcurl-core -am package -DskipTests
 
 1. `jcurl-plugin-api` — 抽出的共享插件 API(JDK 8, 含请求 DTO / 网络工具)
 2. `jcurl-core` — 核心后端 + curl 兼容 CLI(Spring Boot 3.5 / JDK 21)
-3. `jcurl-swing` — Swing 界面, 保留独立 `service/`/`model/` 副本(JDK 8 / Win7 兼容, Spring Boot 2.7.18)
+3. `jcurl-swing` — Swing 界面, 保留独立 `service/`/`model/` 副本(JDK 8 / Win7 兼容, 纯手动装配, 无 Spring)
 4. `jcurl-javafx` — JavaFX 界面, 依赖 `jcurl-core`(JavaFX 25 / JDK 21, Spring Boot 3.5.16)
 5. `jcurl-plugin-demo` — 示例 JAR 插件
 

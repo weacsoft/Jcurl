@@ -32,7 +32,7 @@ import java.util.List;
 /**
  * 全局变量管理对话框 — 管理跨环境共享的全局变量。
  * <p>
- * 非 Spring 管理的组件, 由 MainFrame 通过 new 创建, 构造时传入依赖。
+ * 由 MainFrame 通过 new 创建, 构造时传入依赖。
  * 模态显示 (setModal(true))。
  * <p>
  * 适配: 变量以 Variable 表示, 表格包含启用/Key/Value/Secret 四列,

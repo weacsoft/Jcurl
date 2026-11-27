@@ -9,8 +9,6 @@ import com.jcurl.plugin.extension.ResponseInterceptor;
 import com.jcurl.plugin.extension.VariableFunctionExtension;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
 
 import javax.annotation.PostConstruct;
 import javax.tools.Diagnostic;
@@ -73,7 +71,6 @@ import java.util.stream.Stream;
  * <p>
  * 插件 ID = 文件名去掉后缀 (.java 或 .jar)。
  */
-@Service
 public class PluginManager {
     private static final Logger log = LoggerFactory.getLogger(PluginManager.class);
 
@@ -96,8 +93,8 @@ public class PluginManager {
     private final List<VariableFunctionExtension> activeVariableFunctions = new CopyOnWriteArrayList<>();
     private final List<MetricsCollectorExtension> activeMetricsCollectors = new CopyOnWriteArrayList<>();
 
-    public PluginManager(@Value("${jcurl.plugin-dir}") String pluginDir) {
-        this.pluginDir = Paths.get(pluginDir);
+    public PluginManager(java.nio.file.Path dataDir) {
+        this.pluginDir = dataDir.resolve("plugins");
         this.compiler = ToolProvider.getSystemJavaCompiler();
         this.compilerAvailable = (compiler != null);
         if (!compilerAvailable) {
@@ -112,11 +109,10 @@ public class PluginManager {
     }
 
     /**
-     * 构造器完成后异步加载所有插件。
+     * 由 AppContext 在构造后手动调用: 异步加载所有插件。
      * <p>
      * 使用 daemon 线程执行加载,避免 fat jar classpath 提取等耗时操作阻塞 Swing UI 启动。
      */
-    @PostConstruct
     public void init() {
         Thread pluginThread = new Thread(() -> {
             try {
@@ -484,7 +480,7 @@ public class PluginManager {
      * 包含两部分:
      * <ol>
      *   <li>{@code java.class.path} 系统属性中的路径(开发环境/普通 jar 环境)</li>
-     *   <li>Spring Boot fat jar 提取出的 classpath(BOOT-INF/classes/ 和 BOOT-INF/lib/*.jar)</li>
+     *   <li>fat jar (BOOT-INF 布局) 提取出的 classpath(BOOT-INF/classes/ 和 BOOT-INF/lib/*.jar)</li>
      * </ol>
      * 在 fat jar 环境下 {@code java.class.path} 仅为 fat jar 自身路径,Java 编译器无法读取其内部
      * 的 {@code BOOT-INF/classes/} 与 {@code BOOT-INF/lib/*.jar},因此需要提取到缓存目录。
@@ -512,9 +508,9 @@ public class PluginManager {
     }
 
     /**
-     * 检测是否在 Spring Boot fat jar 中运行,如果是则提取 classpath。
+     * 检测是否在 fat jar (BOOT-INF 布局) 中运行,如果是则提取 classpath。
      * <p>
-     * Spring Boot fat jar 将应用类放在 BOOT-INF/classes/,依赖 jar 放在 BOOT-INF/lib/。
+     * fat jar (BOOT-INF 布局) 将应用类放在 BOOT-INF/classes/,依赖 jar 放在 BOOT-INF/lib/。
      * Java 编译器无法直接读取这些嵌套路径,需要提取到缓存目录。
      * <p>
      * 缓存目录: {@code ./.api-client/classpath-cache/}(当前工作目录下),
@@ -574,7 +570,7 @@ public class PluginManager {
             }
 
             // 缓存无效或不存在,重新提取
-            log.info("检测到 Spring Boot fat jar,正在提取 classpath 供插件编译使用...");
+            log.info("检测到 fat jar (BOOT-INF 布局),正在提取 classpath 供插件编译使用...");
 
             // 清理旧缓存
             if (Files.exists(cacheDir)) {
@@ -684,7 +680,7 @@ public class PluginManager {
     }
 
     /**
-     * 检查指定 jar 文件是否为 Spring Boot fat jar (包含 BOOT-INF 目录)。
+     * 检查指定 jar 文件是否为 fat jar (BOOT-INF 布局) (包含 BOOT-INF 目录)。
      *
      * @param jarPath jar 文件路径
      * @return 是 fat jar 返回 true,否则 false

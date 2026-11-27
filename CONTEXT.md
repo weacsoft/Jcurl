@@ -59,7 +59,7 @@
 
 ## 界面层
 
-**Swing Panel(界面面板)** — Swing 的 JPanel 子类,标注 @Component 成为 Spring Bean,通过 @Autowired 注入 Service。负责收集用户输入、调用 Service、将结果渲染到界面组件。不包含业务逻辑。
+**Swing Panel(界面面板)** — Swing 的 JPanel 子类, 由 AppContext 手动装配后经构造器注入 Service。负责收集用户输入、调用 Service、将结果渲染到界面组件。不包含业务逻辑。
 
 **FlatLaf** — Swing 的现代扁平外观主题库。JPostman 启动时设置 FlatIntelliJLaf(浅色)或 FlatDarkLaf(深色)作为 LookAndFeel,使 Swing 界面获得现代外观,替代默认的 Metal/Ocean 主题。
 

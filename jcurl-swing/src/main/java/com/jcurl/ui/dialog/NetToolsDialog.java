@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
  * <p>
  * 底层实现复用 jcurl-plugin-api 的 {@code com.jcurl.plugin.net} 包 (纯 JDK, 不依赖网络栈)。
  * 所有网络操作在后台单线程执行, 结果回投 Swing 事件线程, 不阻塞界面。
- * 非 Spring 管理的组件, 由 MainFrame 通过 new 创建, 模态显示。
+ * 由 MainFrame 通过 new 创建, 模态显示。
  */
 public class NetToolsDialog extends JDialog {
 

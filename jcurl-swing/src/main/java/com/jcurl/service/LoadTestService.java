@@ -8,7 +8,6 @@ import com.jcurl.model.dto.RequestConfig;
 import com.jcurl.model.dto.ResponseData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,18 +23,19 @@ import java.util.concurrent.atomic.AtomicLong;
  * 支持负载模型: fixed, rampup, spike, peak。
  * 使用线程池模拟虚拟用户(VUs), 每个 VU 循环执行请求序列。
  */
-@Service
 public class LoadTestService {
     private static final Logger log = LoggerFactory.getLogger(LoadTestService.class);
 
-    private final HttpEngineService httpEngineService;
+    /** HTTP 引擎供应商: 引擎延迟构造 (首次取用时才触发 OkHttp 类加载), 避免拖慢启动 */
+    private final java.util.function.Supplier<HttpEngineService> httpEngineSupplier;
     private final VariableResolver variableResolver;
 
     private volatile boolean running = false;
     private volatile boolean paused = false;
 
-    public LoadTestService(HttpEngineService httpEngineService, VariableResolver variableResolver) {
-        this.httpEngineService = httpEngineService;
+    public LoadTestService(java.util.function.Supplier<HttpEngineService> httpEngineSupplier,
+                           VariableResolver variableResolver) {
+        this.httpEngineSupplier = httpEngineSupplier;
         this.variableResolver = variableResolver;
     }
 
@@ -89,7 +89,7 @@ public class LoadTestService {
                                 reqConfig.setParams(variableResolver.resolveKeyValues(reqConfig.getParams()));
                                 reqConfig.setHeaders(variableResolver.resolveKeyValues(reqConfig.getHeaders()));
 
-                                ResponseData response = httpEngineService.execute(reqConfig);
+                                ResponseData response = httpEngineSupplier.get().execute(reqConfig);
 
                                 long elapsed = response.getResponseTime();
                                 totalReq.incrementAndGet();

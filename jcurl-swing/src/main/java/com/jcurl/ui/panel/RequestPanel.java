@@ -9,7 +9,6 @@ import com.jcurl.service.CookieService;
 import com.jcurl.service.DefaultHeaderProvider;
 import com.jcurl.service.VariableResolver;
 import net.miginfocom.swing.MigLayout;
-import org.springframework.stereotype.Component;
 
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
@@ -65,7 +64,6 @@ import java.util.function.Consumer;
  * Body 类型切换时自动管理 Content-Type 头 (description="Auto" 标记)。
  * Params 表格数据变化时通过 {@link #setUrlUpdater(Consumer)} 回调通知 MainFrame 更新 URL。
  */
-@Component
 public class RequestPanel extends JPanel {
 
     private static final String BODY_NONE = "none";

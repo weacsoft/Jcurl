@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jcurl.model.Settings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,7 +15,6 @@ import java.nio.file.Path;
  * 用户设置保存在单个 settings.json 文件中。
  * 文件不存在或解析失败时返回默认 Settings 实例, 不抛异常, 记录 warn 日志。
  */
-@Component
 public class SettingsStore {
 
     private static final Logger log = LoggerFactory.getLogger(SettingsStore.class);
@@ -26,7 +23,7 @@ public class SettingsStore {
     private final Path settingsFile;
 
     public SettingsStore(ObjectMapper objectMapper,
-                         @Qualifier("dataDirPath") Path dataDir) {
+                         Path dataDir) {
         this.objectMapper = objectMapper;
         this.settingsFile = dataDir.resolve("settings.json");
     }

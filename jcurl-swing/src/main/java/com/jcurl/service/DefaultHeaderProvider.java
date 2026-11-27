@@ -2,7 +2,6 @@ package com.jcurl.service;
 
 import com.jcurl.model.AuthConfig;
 import com.jcurl.model.KeyValue;
-import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -24,7 +23,6 @@ import java.util.Map;
  * 真正"发送什么头"由 {@link HttpEngineService} 在发送时调用本类合并得出,
  * 界面层只负责采集用户输入与展示, 从而实现核心/界面分离。
  */
-@Component
 public class DefaultHeaderProvider {
 
     /** 标记为自动生成的头描述, 同时用于界面区分只读行。 */

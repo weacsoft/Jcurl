@@ -6,7 +6,6 @@ import com.jcurl.service.store.EnvironmentStore;
 import com.jcurl.service.store.GlobalVariableStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,7 +23,6 @@ import java.util.Map;
  * 3. 集合变量 (Collection) — 绑定请求所属集合
  * 4. 全局变量 (Global) — 跨所有集合和环境生效
  */
-@Service
 public class EnvironmentService {
 
     private static final Logger log = LoggerFactory.getLogger(EnvironmentService.class);

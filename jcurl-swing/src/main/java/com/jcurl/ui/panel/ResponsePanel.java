@@ -6,7 +6,6 @@ import com.jcurl.model.dto.ResponseData;
 import net.miginfocom.swing.MigLayout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
 
@@ -58,7 +57,6 @@ import java.util.Map;
  * <p>
  * 所有公开方法通过 SwingUtilities.invokeLater 确保 EDT 安全。
  */
-@Component
 public class ResponsePanel extends JPanel {
 
     private static final Logger log = LoggerFactory.getLogger(ResponsePanel.class);
