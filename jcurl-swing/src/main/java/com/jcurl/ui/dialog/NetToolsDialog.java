@@ -54,6 +54,14 @@ public class NetToolsDialog extends JDialog {
 
     private TelnetClient.Session telnetSession;
 
+    // Telnet 会话页控件 (提升到实例字段, 供 closeTelnet 复位)
+    private JTextField telnetHostField;
+    private JTextField telnetPortField;
+    private JTextField telnetCommandField;
+    private JButton telnetConnectButton;
+    private JButton telnetSendButton;
+    private JButton telnetCloseButton;
+
     public NetToolsDialog(JFrame parent) {
         super(parent, "网络工具", true);
         setResizable(true);
@@ -137,7 +145,7 @@ public class NetToolsDialog extends JDialog {
             TcpPing.PingResult result = TcpPing.ping(host, port, 5000);
             append(result.toString() + "\n");
         }));
-        final JPanel panel = new JPanel(new MigLayout("insets 8, gaps 8, wrap 1", "[40][220][]", "center"));
+        final JPanel panel = new JPanel(new MigLayout("insets 8", "[40][220][]", "center"));
         panel.add(new JLabel("主机名:"), "");
         panel.add(hostField, "");
         panel.add(new JLabel(""), "");
@@ -157,6 +165,12 @@ public class NetToolsDialog extends JDialog {
         final JButton sendButton = new JButton("发送");
         final JButton closeButton = new JButton("断开");
         final JTextField commandField = new JTextField(24);
+        telnetHostField = hostField;
+        telnetPortField = portField;
+        telnetConnectButton = connectButton;
+        telnetSendButton = sendButton;
+        telnetCloseButton = closeButton;
+        telnetCommandField = commandField;
         closeButton.setEnabled(false);
         sendButton.setEnabled(false);
         commandField.setEnabled(false);
@@ -219,13 +233,13 @@ public class NetToolsDialog extends JDialog {
 
         closeButton.addActionListener(e -> async(this::closeTelnet));
 
-        final JPanel panel = new JPanel(new MigLayout("insets 8, gaps 8, wrap 1", "[40][220][]", "center"));
+        final JPanel panel = new JPanel(new MigLayout("insets 8", "[40][220][]", "center"));
         panel.add(new JLabel("主机名:"), "");
         panel.add(hostField, "");
-        panel.add(connectButton, "");
+        panel.add(new JLabel(""), "");
         panel.add(new JLabel("端口:"), "");
         panel.add(portField, "");
-        panel.add(new JLabel(""), "");
+        panel.add(connectButton, "");
         panel.add(new JLabel("命令:"), "");
         panel.add(commandField, "");
         panel.add(sendButton, "");
@@ -268,7 +282,18 @@ public class NetToolsDialog extends JDialog {
             } catch (Exception ignored) {
             }
             telnetSession = null;
+            append("会话已断开。\n");
         }
+        if (telnetSendButton == null) {
+            return;
+        }
+        SwingUtilities.invokeLater(() -> {
+            telnetConnectButton.setEnabled(true);
+            telnetSendButton.setEnabled(false);
+            telnetCloseButton.setEnabled(false);
+            telnetCommandField.setEnabled(false);
+            telnetCommandField.setText("");
+        });
     }
 
     // ==================== 公共 ====================
@@ -298,7 +323,7 @@ public class NetToolsDialog extends JDialog {
     }
 
     private JPanel buildTab(String label, JTextField field, JButton button) {
-        final JPanel panel = new JPanel(new MigLayout("insets 8, gaps 8", "[40][grow][]", "center"));
+        final JPanel panel = new JPanel(new MigLayout("insets 8", "[40][grow][]", "center"));
         panel.add(new JLabel(label + ":"), "");
         panel.add(field, "");
         panel.add(button, "");

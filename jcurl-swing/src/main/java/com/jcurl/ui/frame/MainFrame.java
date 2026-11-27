@@ -439,6 +439,9 @@ public class MainFrame extends JFrame {
     // ==================== 发送 / 取消请求 ====================
 
     private void sendRequest() {
+        // 发送前: 若 URL 的 query 相对参数表有新变更, 先同步到表 (表为发送权威源)
+        requestPanel.syncParamsFromUrl(urlField.getText());
+
         RequestConfig config = requestPanel.buildConfig();
 
         // 工具栏的 method/url 覆盖请求面板
@@ -524,6 +527,9 @@ public class MainFrame extends JFrame {
             statusLabel.setText("未选择请求，无法保存");
             return;
         }
+        // 保存前: 若 URL 的 query 相对参数表有新变更, 先同步到表 (表为权威源)
+        requestPanel.syncParamsFromUrl(urlField.getText());
+
         RequestConfig config = requestPanel.buildConfig();
         Object method = methodCombo.getSelectedItem();
         config.setMethod(method != null ? method.toString().trim().toUpperCase() : "GET");

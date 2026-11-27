@@ -431,18 +431,23 @@ public class HttpEngineService {
         HttpUrl.Builder urlBuilder = httpUrl.newBuilder();
 
         // 1. 拼接 query 参数 (enabled=true)
-        // 保留 URL 自带的 query 原样(用户直接输入 ?a=1 的场景), 只追加 Params 表中
-        // 键名尚未出现在 URL query 里的项 —— 按键名去重, 避免 GUI 双向同步把 params
-        // 写回 URL 字符串后, 引擎再叠加一次导致同一参数发送两次。
+        // Query 以 Params 表为唯一权威源: 表中存在有效条目时直接依据表重建 query
+        // (GUI 中 URL query 与 Params 表是双向实时同步的同一份数据, 冲突时以表为准),
+        // 仅当表无有效条目 (如 CLI 直接在 URL 里键入 ?a=1) 时保留 URL 自带 query 原样。
         List<KeyValue> params = config.getParams();
+        boolean tableHasEntries = false;
         if (params != null) {
-            java.util.Set<String> urlQueryKeys = new java.util.HashSet<>();
-            for (String name : httpUrl.queryParameterNames()) {
-                urlQueryKeys.add(name.toLowerCase());
+            for (KeyValue p : params) {
+                if (p != null && p.isEnabled() && p.getKey() != null && !p.getKey().trim().isEmpty()) {
+                    tableHasEntries = true;
+                    break;
+                }
             }
+        }
+        if (tableHasEntries) {
+            urlBuilder.query(null);
             for (KeyValue param : params) {
-                if (param.isEnabled() && param.getKey() != null && !param.getKey().trim().isEmpty()
-                        && !urlQueryKeys.contains(param.getKey().trim().toLowerCase())) {
+                if (param != null && param.isEnabled() && param.getKey() != null && !param.getKey().trim().isEmpty()) {
                     urlBuilder.addQueryParameter(param.getKey(),
                             param.getValue() != null ? param.getValue() : "");
                 }

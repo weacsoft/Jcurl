@@ -67,7 +67,7 @@ class HttpEngineServiceTest {
         assertTrue(recorded.getPath().contains("size=10"));
     }
 
-    // ===== 回归: GUI 双向同步导致 query 参数重复发送 =====
+    // ===== 回归: GUI 双向同步 — query 以 Params 表为唯一权威源 =====
 
     @Test
     void shouldNotDuplicateQueryParamsFromUrl() throws Exception {
@@ -80,11 +80,28 @@ class HttpEngineServiceTest {
         httpEngine.execute(config, "test-dup");
 
         RecordedRequest recorded = server.takeRequest();
-        // query 只由 params 重建, 不得与 URL 自带 query 叠加成 dup=1&dup=1
+        // query 只由 params 表重建, 不得与 URL 自带 query 叠加成 dup=1&dup=1
         assertEquals("/api/test?dup=1", recorded.getPath());
     }
 
+    @Test
+    void shouldPreferParamsTableValueOverUrlQuery() throws Exception {
+        server.enqueue(new MockResponse().setBody("ok").setResponseCode(200));
+
+        // 冲突场景: URL query 里是旧值 page=1, 用户在 Params 表里已改成 page=2
+        // (GUI 中表 → URL 的镜像同步会随之更新 URL; 引擎层必须按表发送)
+        RequestConfig config = new RequestConfig("GET", server.url("/api/list?page=1").toString());
+        config.getParams().add(new QueryParam("page", "2"));
+
+        httpEngine.execute(config, "test-table-wins");
+
+        RecordedRequest recorded = server.takeRequest();
+        // 表的值胜出: query 只含一次且为表中的新值
+        assertEquals("/api/list?page=2", recorded.getPath());
+    }
+
     // ===== 回归: CLI 路径 params 表为空时, URL 自带 query 必须保留 =====
+    // (CLI 不填充 params 表, query 仅存在于 URL 字符串中; 引擎不得丢弃)
 
     @Test
     void shouldPreserveUrlQueryWhenParamsEmpty() throws Exception {

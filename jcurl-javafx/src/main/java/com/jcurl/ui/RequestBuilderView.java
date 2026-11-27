@@ -48,6 +48,7 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1058,7 +1059,13 @@ public class RequestBuilderView implements RequestSelectionListener {
 
     // ==================== URL ↔ Params 同步 ====================
 
-    /** 解析 URL 查询字符串,填充到 Params 表格(保留同 key 的 description) */
+    /**
+     * 解析 URL 查询字符串, 同步到 Params 表格 (URL → 表 方向的实时镜像)。
+     * <p>
+     * 无损合并: 表内已有的行按 key 原地更新 value/enabled (保留行序与 description),
+     * URL 中新增的 key 追加为新行, 表里多出且未在 URL 出现的 key 予以移除
+     * (URL query 与 Params 表是双向同步的同一份数据, 改 URL 时表跟着变)。
+     */
     private void syncUrlToParams() {
         syncingUrlParams = true;
         try {
@@ -1068,45 +1075,67 @@ public class RequestBuilderView implements RequestSelectionListener {
                 return;
             }
             int qIdx = url.indexOf('?');
-            if (qIdx < 0) {
-                paramsData.clear();
-                return;
-            }
-            String query = url.substring(qIdx + 1);
-            // 去掉可能的 #fragment
+            String query = qIdx < 0 ? "" : url.substring(qIdx + 1);
             int hashIdx = query.indexOf('#');
             if (hashIdx >= 0) query = query.substring(0, hashIdx);
 
-            // 保留现有 description 映射,避免同步时丢失
-            Map<String, String> descMap = new HashMap<>();
-            for (KeyValueRow r : paramsData) {
-                if (r.getKey() != null && !r.getKey().isEmpty()) {
-                    descMap.put(r.getKey(), r.getDescription());
+            // 解析 URL query → 有序 key(小写) → value
+            Map<String, String> keyToValue = new LinkedHashMap<>();
+            if (!query.isEmpty()) {
+                for (String pair : query.split("&")) {
+                    if (pair.isEmpty()) continue;
+                    int eq = pair.indexOf('=');
+                    String k = eq > 0 ? URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8)
+                                       : URLDecoder.decode(pair, StandardCharsets.UTF_8);
+                    String v = eq > 0 ? URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8) : "";
+                    if (!k.isEmpty()) {
+                        keyToValue.put(k.toLowerCase(), v);
+                    }
                 }
             }
 
-            paramsData.clear();
-            if (query.isEmpty()) return;
-            for (String pair : query.split("&")) {
-                if (pair.isEmpty()) continue;
-                int eq = pair.indexOf('=');
-                String k;
-                String v;
-                if (eq > 0) {
-                    k = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8);
-                    v = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
-                } else {
-                    k = URLDecoder.decode(pair, StandardCharsets.UTF_8);
-                    v = "";
+            // 1. 移除表里 URL 中已不存在的 key 行 (保留表序)
+            paramsData.removeIf(row -> {
+                String k = row.getKey();
+                if (k == null || k.isEmpty()) return false; // 空 key 行保留, 供用户继续输入
+                return !keyToValue.containsKey(k.toLowerCase());
+            });
+            // 2. 表内已有行: 原地更新 value/enabled (保留行序与 description)
+            for (KeyValueRow row : paramsData) {
+                String k = row.getKey();
+                if (k == null || k.isEmpty()) continue;
+                String v = keyToValue.get(k.toLowerCase());
+                if (v != null) {
+                    row.setValue(v);
+                    row.setEnabled(true);
+                    keyToValue.remove(k.toLowerCase());
                 }
-                String desc = descMap.getOrDefault(k, "");
-                paramsData.add(new KeyValueRow(k, v, true, desc));
+            }
+            // 3. URL 中剩余的新 key: 追加新行
+            for (Map.Entry<String, String> e : keyToValue.entrySet()) {
+                // e 的 key 是小写形式, 还原显示 key 用原大小写 (取原 URL 中的形式)
+                String displayKey = restoreCase(e.getKey(), query);
+                paramsData.add(new KeyValueRow(displayKey, e.getValue(), true, ""));
             }
         } finally {
             syncingUrlParams = false;
         }
         // 文本模式下同步到文本区(URL 变更导致 paramsData 变化后需更新文本)
         syncParamsDataToTextArea();
+    }
+
+    /** 在 URL 原始 query 中还原 key 的原始大小写形式 (未找到则原样返回小写) */
+    private static String restoreCase(String lowerKey, String rawQuery) {
+        for (String pair : rawQuery.split("&")) {
+            if (pair.isEmpty()) continue;
+            int eq = pair.indexOf('=');
+            String k = eq > 0 ? pair.substring(0, eq) : pair;
+            String decoded = URLDecoder.decode(k, StandardCharsets.UTF_8);
+            if (decoded.equalsIgnoreCase(lowerKey)) {
+                return decoded;
+            }
+        }
+        return lowerKey;
     }
 
     /** 根据启用的 Params 行反向构建 URL 查询字符串 */
@@ -1429,6 +1458,9 @@ public class RequestBuilderView implements RequestSelectionListener {
             updateStatus("错误: URL 不能为空");
             return;
         }
+
+        // 发送前: 若 URL 的 query 相对参数表有新变更, 先同步到表 (表为发送权威源)
+        syncUrlToParams();
 
         // 收集配置
         RequestConfig config = collectConfig();

@@ -45,8 +45,11 @@ import java.io.StringWriter;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -138,10 +141,14 @@ public class RequestPanel extends JPanel {
     // Params → URL 同步
     /** MainFrame 设置的回调, 用于 params 变化时更新 URL 字段 */
     private Consumer<String> urlUpdater;
-    /** 当前 URL (由 syncParamsFromUrl 保存) */
+    /** 当前 URL (由 syncParamsFromUrl / setBaseUrl 保存) */
     private String currentUrl = "";
     /** 防止循环同步标志 */
     private boolean syncing = false;
+    /** 加载请求节点期间: 禁止表变化反向改写 URL */
+    private boolean loadingRequest = false;
+    /** 参数表最近一次是否含有有效条目 (区分"用户清空了表"与"表本来就是空") */
+    private boolean tableHadEntries = false;
 
     public RequestPanel(VariableResolver variableResolver, ObjectMapper objectMapper,
                         DefaultHeaderProvider defaultHeaderProvider, CookieService cookieService) {
@@ -230,25 +237,41 @@ public class RequestPanel extends JPanel {
     }
 
     /**
-     * Params 表格数据变化时, 将 params 写回 URL 的 query string。
+     * Params 表格数据变化时, 将表内容写回 URL 的 query string (表 → URL 方向)。
+     * query 一律按表重建, 使 URL 字段与表始终互为同一份数据的镜像;
+     * 表无有效条目 (用户清空, 或从未填过) 时保留原 query 不动。
      */
     private void syncParamsToUrl() {
-        if (syncing) {
+        if (syncing || loadingRequest) {
             return;
         }
         List<KeyValue> params = paramsPanel.getData();
-        // 提取 base URL (去掉 query 和 fragment)
+        boolean hasEntries = false;
+        for (KeyValue kv : params) {
+            if (kv.isEnabled() && kv.getKey() != null && !kv.getKey().trim().isEmpty()) {
+                hasEntries = true;
+                break;
+            }
+        }
+        if (!hasEntries && !tableHadEntries) {
+            // 表本来就空 (从未填过): 不改动 URL
+            return;
+        }
+
+        // 提取 base URL (去掉 query 和 fragment, fragment 保留到末尾)
         String baseUrl = currentUrl;
         int qIdx = baseUrl.indexOf('?');
         if (qIdx >= 0) {
             baseUrl = baseUrl.substring(0, qIdx);
         }
+        String fragment = "";
         int fIdx = baseUrl.indexOf('#');
         if (fIdx >= 0) {
+            fragment = baseUrl.substring(fIdx);
             baseUrl = baseUrl.substring(0, fIdx);
         }
 
-        // 构建 query string
+        // 按表重建 query string
         StringBuilder query = new StringBuilder();
         for (KeyValue kv : params) {
             if (!kv.isEnabled()) {
@@ -267,11 +290,21 @@ public class RequestPanel extends JPanel {
             }
         }
 
-        String newUrl = baseUrl;
-        if (query.length() > 0) {
+        String newUrl;
+        if (hasEntries && query.length() > 0) {
             newUrl = baseUrl + "?" + query;
+        } else if (qIdx >= 0) {
+            // 表被清空: 保留 URL 原 query
+            newUrl = baseUrl + currentUrl.substring(qIdx);
+        } else {
+            newUrl = baseUrl;
+        }
+        if (!fragment.isEmpty()) {
+            newUrl = newUrl + fragment;
         }
 
+        tableHadEntries = hasEntries;
+        currentUrl = newUrl;
         syncing = true;
         try {
             if (urlUpdater != null) {
@@ -291,8 +324,12 @@ public class RequestPanel extends JPanel {
     }
 
     /**
-     * 从 URL 解析 query 参数, 填充到 Params 表格。
-     * 由 MainFrame 在 URL 字段变化时调用。
+     * 从 URL 解析 query 参数, 同步到 Params 表格 (URL → 表 方向的实时镜像)。
+     * <p>
+     * 无损合并: 表内已有的行按 key (忽略大小写) 原地更新 value/enabled,
+     * 保留行序与 description; URL 中新增的 key 追加为新行;
+     * 表里多出且 URL 中已不存在的 key 予以移除 (空 key 行保留, 供用户继续输入)。
+     * 由 MainFrame 在 URL 字段变化时调用, 也可由 {@link #setBaseUrl} 调用。
      */
     public void syncParamsFromUrl(String url) {
         currentUrl = url != null ? url : "";
@@ -303,54 +340,91 @@ public class RequestPanel extends JPanel {
             return;
         }
         int queryIndex = url.indexOf('?');
-        if (queryIndex < 0 || queryIndex >= url.length() - 1) {
-            // URL 没有 query, 清空 params 表格中的 URL 来源参数
-            // 但保留用户手动添加的空行
-            return;
-        }
-        String queryString = url.substring(queryIndex + 1);
+        String queryString = queryIndex < 0 ? "" : url.substring(queryIndex + 1);
         int fragIndex = queryString.indexOf('#');
         if (fragIndex >= 0) {
             queryString = queryString.substring(0, fragIndex);
         }
-        if (queryString.trim().isEmpty()) {
-            return;
+
+        // 解析 URL query → 有序 key(小写) → value
+        LinkedHashMap<String, String> keyToValue = new LinkedHashMap<>();
+        if (!queryString.trim().isEmpty()) {
+            String[] pairs = queryString.split("&");
+            for (String pair : pairs) {
+                if (pair.isEmpty()) {
+                    continue;
+                }
+                int eqIndex = pair.indexOf('=');
+                String key = eqIndex >= 0 ? urlDecode(pair.substring(0, eqIndex))
+                                          : urlDecode(pair);
+                String value = eqIndex >= 0 ? urlDecode(pair.substring(eqIndex + 1)) : "";
+                if (!key.isEmpty()) {
+                    keyToValue.put(key.toLowerCase(), value);
+                }
+            }
         }
 
-        // 获取现有 params
         List<KeyValue> existingParams = paramsPanel.getData();
-        Map<String, KeyValue> paramMap = new HashMap<>();
+
+        // 1. 移除表里 URL 中已不存在的 key 行 (保留表序; 空 key 行保留)
+        Set<String> surviving = new HashSet<>();
+        List<KeyValue> merged = new ArrayList<>();
         for (KeyValue kv : existingParams) {
-            if (kv.getKey() != null && !kv.getKey().trim().isEmpty()) {
-                paramMap.put(kv.getKey(), kv);
+            String key = kv.getKey();
+            if (key == null || key.trim().isEmpty()) {
+                merged.add(kv);
+                continue;
             }
+            if (keyToValue.containsKey(key.trim().toLowerCase())) {
+                surviving.add(key.trim().toLowerCase());
+                merged.add(kv);
+            }
+        }
+        // 2. 表内保留行: 原地更新 value/enabled (保留 description)
+        for (KeyValue kv : merged) {
+            String key = kv.getKey();
+            if (key == null || key.trim().isEmpty()) {
+                continue;
+            }
+            String v = keyToValue.get(key.trim().toLowerCase());
+            if (v != null) {
+                kv.setValue(v);
+                kv.setEnabled(true);
+                keyToValue.remove(key.trim().toLowerCase());
+            }
+        }
+        // 3. URL 中剩余的新 key: 追加新行
+        for (Map.Entry<String, String> e : keyToValue.entrySet()) {
+            String displayKey = restoreCase(e.getKey(), queryString);
+            merged.add(new KeyValue(displayKey, e.getValue(), "", true));
         }
 
-        // 解析 URL query 参数, 覆盖同 key 的
-        String[] pairs = queryString.split("&");
-        for (String pair : pairs) {
-            int eqIndex = pair.indexOf('=');
-            String key;
-            String value;
-            if (eqIndex >= 0) {
-                key = urlDecode(pair.substring(0, eqIndex));
-                value = urlDecode(pair.substring(eqIndex + 1));
-            } else {
-                key = urlDecode(pair);
-                value = "";
-            }
-            if (!key.isEmpty()) {
-                paramMap.put(key, new KeyValue(key, value, "", true));
-            }
-        }
+        boolean hasEntries = merged.stream()
+                .anyMatch(kv -> kv.isEnabled() && kv.getKey() != null && !kv.getKey().trim().isEmpty());
+        tableHadEntries = hasEntries;
 
         syncing = true;
         try {
-            List<KeyValue> result = new ArrayList<>(paramMap.values());
-            paramsPanel.setData(result);
+            paramsPanel.setData(merged, true);
         } finally {
             syncing = false;
         }
+    }
+
+    /** 在 URL 原始 query 中还原 key 的原始大小写形式 (未找到则原样返回) */
+    private static String restoreCase(String key, String rawQuery) {
+        for (String pair : rawQuery.split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            String k = eq >= 0 ? pair.substring(0, eq) : pair;
+            String decoded = urlDecode(k);
+            if (decoded.equalsIgnoreCase(key)) {
+                return decoded;
+            }
+        }
+        return key;
     }
 
     private static String urlDecode(String s) {
@@ -753,51 +827,67 @@ public class RequestPanel extends JPanel {
         if (node == null) {
             return;
         }
-        // 设置 method 和 url 由 MainFrame 处理
-        // 加载 params
-        paramsPanel.setData(node.getParams() != null ? new ArrayList<>(node.getParams()) : new ArrayList<>());
-        // 加载 headers
-        headersPanel.setData(node.getHeaders() != null ? new ArrayList<>(node.getHeaders()) : new ArrayList<>());
-        // 加载 body
-        String bodyType = node.getBodyType();
-        if (bodyType != null) {
-            bodyTypeCombo.setSelectedItem(bodyType);
-            bodyCardLayout.show(bodyCardPanel, bodyType);
-        }
-        if (node.getBodyContent() != null) {
-            rawTextArea.setText(node.getBodyContent());
-        }
-        // 加载 rawContentType
-        if (node.getRawContentType() != null) {
-            // 找到匹配的选项
-            for (int i = 0; i < RAW_CONTENT_TYPES.length; i++) {
-                if (RAW_CONTENT_TYPES[i][1] != null && RAW_CONTENT_TYPES[i][1].equals(node.getRawContentType())) {
-                    rawContentTypeCombo.setSelectedIndex(i);
+        // 加载期间禁止参数表变化反向改写 URL
+        loadingRequest = true;
+        try {
+            // 设置 method 和 url 由 MainFrame 处理
+            // 加载 params
+            paramsPanel.setData(node.getParams() != null ? new ArrayList<>(node.getParams()) : new ArrayList<>());
+            // 加载 headers
+            headersPanel.setData(node.getHeaders() != null ? new ArrayList<>(node.getHeaders()) : new ArrayList<>());
+            // 加载 body
+            String bodyType = node.getBodyType();
+            if (bodyType != null) {
+                bodyTypeCombo.setSelectedItem(bodyType);
+                bodyCardLayout.show(bodyCardPanel, bodyType);
+            }
+            if (node.getBodyContent() != null) {
+                rawTextArea.setText(node.getBodyContent());
+            }
+            // 加载 rawContentType
+            if (node.getRawContentType() != null) {
+                // 找到匹配的选项
+                for (int i = 0; i < RAW_CONTENT_TYPES.length; i++) {
+                    if (RAW_CONTENT_TYPES[i][1] != null && RAW_CONTENT_TYPES[i][1].equals(node.getRawContentType())) {
+                        rawContentTypeCombo.setSelectedIndex(i);
+                        break;
+                    }
+                }
+            }
+            // 加载 auth
+            AuthConfig auth = node.getAuth();
+            if (auth != null && !auth.isEmpty()) {
+                authTypeCombo.setSelectedItem(auth.getType());
+                authCardLayout.show(authCardPanel, auth.getType().toLowerCase());
+                if ("basic".equals(auth.getType())) {
+                    basicUsernameField.setText(auth.getBasicUsername() != null ? auth.getBasicUsername() : "");
+                    basicPasswordField.setText(auth.getBasicPassword() != null ? auth.getBasicPassword() : "");
+                } else if ("bearer".equals(auth.getType())) {
+                    bearerTokenField.setText(auth.getBearerToken() != null ? auth.getBearerToken() : "");
+                } else if ("apikey".equals(auth.getType())) {
+                    apiKeyField.setText(auth.getApiKeyName() != null ? auth.getApiKeyName() : "");
+                    apiKeyValueField.setText(auth.getApiKeyValue() != null ? auth.getApiKeyValue() : "");
+                    apiKeyInCombo.setSelectedItem(auth.getApiKeyIn() != null ? auth.getApiKeyIn() : "header");
+                }
+            } else {
+                authTypeCombo.setSelectedItem(AUTH_NONE);
+                authCardLayout.show(authCardPanel, AUTH_NONE);
+            }
+            // 加载完成后刷新自动默认头 (反映新 body 类型与认证)
+            refreshAutoHeaders();
+            // 记录加载后的表状态: 区分"用户随后清空表"与"表本来就是空"
+            List<KeyValue> loadedParams = node.getParams() != null ? node.getParams() : new ArrayList<>();
+            boolean loadedHasEntries = false;
+            for (KeyValue kv : loadedParams) {
+                if (kv.isEnabled() && kv.getKey() != null && !kv.getKey().trim().isEmpty()) {
+                    loadedHasEntries = true;
                     break;
                 }
             }
+            tableHadEntries = loadedHasEntries;
+        } finally {
+            loadingRequest = false;
         }
-        // 加载 auth
-        AuthConfig auth = node.getAuth();
-        if (auth != null && !auth.isEmpty()) {
-            authTypeCombo.setSelectedItem(auth.getType());
-            authCardLayout.show(authCardPanel, auth.getType().toLowerCase());
-            if ("basic".equals(auth.getType())) {
-                basicUsernameField.setText(auth.getBasicUsername() != null ? auth.getBasicUsername() : "");
-                basicPasswordField.setText(auth.getBasicPassword() != null ? auth.getBasicPassword() : "");
-            } else if ("bearer".equals(auth.getType())) {
-                bearerTokenField.setText(auth.getBearerToken() != null ? auth.getBearerToken() : "");
-            } else if ("apikey".equals(auth.getType())) {
-                apiKeyField.setText(auth.getApiKeyName() != null ? auth.getApiKeyName() : "");
-                apiKeyValueField.setText(auth.getApiKeyValue() != null ? auth.getApiKeyValue() : "");
-                apiKeyInCombo.setSelectedItem(auth.getApiKeyIn() != null ? auth.getApiKeyIn() : "header");
-            }
-        } else {
-            authTypeCombo.setSelectedItem(AUTH_NONE);
-            authCardLayout.show(authCardPanel, AUTH_NONE);
-        }
-        // 加载完成后刷新自动默认头 (反映新 body 类型与认证)
-        refreshAutoHeaders();
     }
 
     public RequestConfig buildConfig() {

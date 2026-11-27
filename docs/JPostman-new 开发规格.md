@@ -131,7 +131,7 @@ public class HttpEngineService {
 - 重定向控制: `config.isFollowRedirects()`(**默认 false**,对应 curl 不带 `-L`;勾选/`-L` 才跟随)
 - TLS:**默认执行证书验证**;`config.isInsecure()`(对应 curl `-k`)开启后信任所有证书
 - 超时: 按请求 `connectTimeoutMs` / `readTimeoutMs` / `callTimeoutMs`(整体超时,对应 curl `--max-time`)覆盖;`--resolve` 自定义 DNS 通过 OkHttp `Dns` 注入
-- Query 参数: 保留 URL 自带 query 原样, 只追加 Params 表中键名尚未出现的项(按键名去重, 避免 GUI 双向同步把 params 写回 URL 后重复发送)
+- Query 参数: URL 的 query 与 Params 表是**双向实时同步的同一份数据** (改 URL 表跟着变, 改表 URL 跟着变); 发送时以 Params 表为唯一权威源重建 query (冲突时表的值胜出, 不会出现重复或旧值); 仅当表无有效条目 (CLI 直接在 URL 键入 ?a=1 的场景) 时保留 URL 自带 query 原样
 - GET/HEAD 带 body: 作为 API 测试工具, 通过反射直接写入 `Request.Builder` 的私有字段放行 body(测试场景常见); 反射失败时回退为无 body 并记录警告。注意: OkHttp 4.12.1 的 MockWebServer 服务端会拒绝 GET/HEAD 携带 body(`readRequest` 抛 `IllegalArgumentException`), 故相关回归测试在构造层(而非端到端)验证 body 未被丢弃; 真实服务端大多忽略 GET body 并正常响应。
 - gzip/deflate 响应自动解压
 - 插件拦截器链: RequestInterceptor → 发送 → ResponseProcessor

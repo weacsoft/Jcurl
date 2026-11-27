@@ -266,6 +266,44 @@ class HttpEngineServiceTest {
         assertThat(recordedRequest.getPath()).contains("api_key=query-secret");
     }
 
+    // ===== 回归: GUI 双向同步 — query 以 Params 表为唯一权威源 =====
+
+    @Test
+    void shouldNotDuplicateQueryParamsFromUrl() throws Exception {
+        mockWebServer.enqueue(new MockResponse().setResponseCode(200).setBody("ok"));
+
+        // 模拟 GUI 双向同步: URL 字符串已带 ?dup=1, params 表里又有 dup=1
+        RequestConfig config = new RequestConfig();
+        config.setMethod("GET");
+        config.setUrl(mockWebServer.url("/api/test?dup=1").toString());
+        config.setParams(Arrays.asList(new KeyValue("dup", "1", "", true)));
+
+        service.execute(config);
+
+        RecordedRequest recordedRequest = mockWebServer.takeRequest(2, TimeUnit.SECONDS);
+        assertThat(recordedRequest).isNotNull();
+        // query 只由 params 表重建, 不得叠加成 dup=1&dup=1
+        assertThat(recordedRequest.getPath()).isEqualTo("/api/test?dup=1");
+    }
+
+    @Test
+    void shouldPreferParamsTableValueOverUrlQuery() throws Exception {
+        mockWebServer.enqueue(new MockResponse().setResponseCode(200).setBody("ok"));
+
+        // 冲突场景: URL query 里是旧值 page=1, 用户在 Params 表里已改成 page=2
+        RequestConfig config = new RequestConfig();
+        config.setMethod("GET");
+        config.setUrl(mockWebServer.url("/api/list?page=1").toString());
+        config.setParams(Arrays.asList(new KeyValue("page", "2", "", true)));
+
+        service.execute(config);
+
+        RecordedRequest recordedRequest = mockWebServer.takeRequest(2, TimeUnit.SECONDS);
+        assertThat(recordedRequest).isNotNull();
+        // 表的值胜出: query 只含一次且为表中的新值
+        assertThat(recordedRequest.getPath()).isEqualTo("/api/list?page=2");
+    }
+
     // ===== 新增: 验证默认头自动带上 (问题1/3) =====
 
     @Test
@@ -312,9 +350,10 @@ class HttpEngineServiceTest {
         assertThat(recordedRequest.getHeader("Accept")).isEqualTo("*/*");
     }
 
-    // ===== GET 携带 body: 按 HTTP 规范丢弃 body =====
-    // OkHttp 禁止 GET/HEAD 携带请求体, 引擎在发送前丢弃 body 并记录警告,
-    // 因此 MockWebServer 收到的是标准无 body GET, 可正常返回 200。
+    // ===== GET 携带 body: 测试工具特例, 通过反射放行 (不丢弃) =====
+    // 构造层验证: MockWebServer 服务端拒绝 GET+body (readRequest 抛
+    // IllegalArgumentException), 故端到端走不通; 真实服务端大多忽略 GET body
+    // 并正常响应, 抓包可见 Content-Length 已随请求发出。
 
     @Test
     void shouldSendGetWithBody() throws Exception {

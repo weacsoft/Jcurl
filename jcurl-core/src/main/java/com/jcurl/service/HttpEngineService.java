@@ -316,9 +316,11 @@ public class HttpEngineService {
     /**
      * 构建请求 URL。
      * <p>
-     * 保留 URL 自带的 query 原样(用户直接输入 ?a=1 的场景, CLI 也走这里),
-     * 只追加 Params 表中键名尚未出现在 URL query 里的项 —— 按键名去重,
-     * 避免 GUI 双向同步把 params 写回 URL 字符串后, 引擎再叠加一次导致同一参数发送两次。
+     * Query 以 Params 表为唯一权威源: 表中存在有效条目时, 直接依据表重建 query
+     * (GUI 中 URL query 与 Params 表是双向实时同步的同一份数据, 冲突时以表为准,
+     * 保证发送的 query 与用户看到的表完全一致, 不会出现重复或旧值)。
+     * 仅当表中没有任何有效条目 (如 CLI 直接在 URL 里键入 ?a=1, 不填参数表) 时,
+     * 保留 URL 自带的 query 原样发送。
      */
     private HttpUrl buildUrl(String url, java.util.List<QueryParam> params) {
         HttpUrl parsed = HttpUrl.parse(url);
@@ -330,17 +332,18 @@ public class HttpEngineService {
             throw new IllegalArgumentException("无效的 URL: " + url);
         }
 
-        HttpUrl.Builder urlBuilder = parsed.newBuilder();
-
-        // 按键名去重: 只追加 URL query 中尚不存在的键
-        java.util.Set<String> urlQueryKeys = new java.util.HashSet<>();
-        for (String name : parsed.queryParameterNames()) {
-            urlQueryKeys.add(name.toLowerCase());
+        boolean tableHasEntries = params != null && params.stream()
+                .anyMatch(p -> p != null && p.isEnabled() && p.getKey() != null && !p.getKey().isBlank());
+        if (!tableHasEntries) {
+            // 表为空: URL 自带 query 原样保留 (CLI 场景)
+            return parsed;
         }
+
+        HttpUrl.Builder urlBuilder = parsed.newBuilder().query(null);
         for (QueryParam param : params) {
-            if (param.isEnabled() && param.getKey() != null && !param.getKey().isBlank()
-                    && !urlQueryKeys.contains(param.getKey().trim().toLowerCase())) {
-                urlBuilder.addQueryParameter(param.getKey(), param.getValue());
+            if (param != null && param.isEnabled() && param.getKey() != null && !param.getKey().isBlank()) {
+                urlBuilder.addQueryParameter(param.getKey(),
+                        param.getValue() != null ? param.getValue() : "");
             }
         }
         return urlBuilder.build();

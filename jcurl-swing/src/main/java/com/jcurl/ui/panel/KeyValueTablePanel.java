@@ -205,6 +205,24 @@ public class KeyValueTablePanel extends JPanel {
         this.onDataChanged = callback;
     }
 
+    /**
+     * 数据变化时触发回调。
+     * <p>
+     * 默认走 {@link #fireDataChanged()} (事件调度线程异步); 当数据是由程序
+     * (如 URL 解析回填) 写入时, 可传 {@code synchronous=true} 立即同步触发,
+     * 便于调用方在同步保护块内完成反向传播, 避免异步回调与后续状态竞争。
+     */
+    public void fireDataChanged(boolean synchronous) {
+        if (onDataChanged == null) {
+            return;
+        }
+        if (synchronous) {
+            onDataChanged.run();
+        } else {
+            SwingUtilities.invokeLater(onDataChanged);
+        }
+    }
+
     private void initLayout() {
         setLayout(new BorderLayout());
 
@@ -672,6 +690,13 @@ public class KeyValueTablePanel extends JPanel {
      * 设置数据到当前视图。不触发回调。
      */
     public void setData(List<KeyValue> data) {
+        setData(data, false);
+    }
+
+    /**
+     * 设置数据 (默认异步回调)。
+     */
+    public void setData(List<KeyValue> data, boolean synchronousCallback) {
         suppressCallback = true;
         try {
             if (textMode) {
@@ -682,6 +707,7 @@ public class KeyValueTablePanel extends JPanel {
         } finally {
             suppressCallback = false;
         }
+        fireDataChanged(synchronousCallback);
     }
 
     /**
