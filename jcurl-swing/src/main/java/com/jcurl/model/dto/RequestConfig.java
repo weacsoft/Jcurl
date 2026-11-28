@@ -23,7 +23,6 @@ public class RequestConfig {
     private String bodyContent;
     private String rawContentType;
     private AuthConfig auth = new AuthConfig();
-    /** 是否自动跟随重定向 (301/302/303/307/308), 默认 true */
     /** 是否自动跟随重定向, 默认 false (与 curl 一致) */
     private boolean followRedirects = false;
     /** 是否自动附带 Cookie (从当前集合存储中匹配域名/路径), 默认 true */

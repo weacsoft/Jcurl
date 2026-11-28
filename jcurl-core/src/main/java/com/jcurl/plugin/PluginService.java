@@ -24,11 +24,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 插件服务 — Spring 集成层,封装 {@link PluginManager} 并提供宿主程序的扩展点调用入口。
+ * 插件服务 — 封装 {@link PluginManager} 并提供宿主程序的扩展点调用入口, 由 AppContext 手动装配。
  * <p>
  * 职责:
  * <ul>
- *   <li>在应用启动时({@code @PostConstruct})初始化 PluginManager 并加载所有插件</li>
+ *   <li>在应用启动时(AppContext 装配完成后)初始化 PluginManager 并加载所有插件</li>
  *   <li>提供请求拦截器调用入口:{@link #beforeRequest} / {@link #afterResponse}</li>
  *   <li>提供自定义变量函数查询:{@link #resolveCustomFunction}</li>
  *   <li>提供自定义请求执行器查询:{@link #findRequestExecutor}</li>
@@ -81,7 +81,7 @@ public class PluginService {
                     + "如需启用源码插件,请使用 JDK 启动: java --add-modules jdk.compiler -jar xxx.jar");
         }
 
-        // 异步加载插件,不阻塞 Spring 启动和 UI 显示
+        // 异步加载插件,不阻塞应用启动和 UI 显示
         Thread pluginThread = new Thread(() -> {
             try {
                 int count = pluginManager.loadAll();

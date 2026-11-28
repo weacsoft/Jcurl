@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
 /**
  * VariableResolver 单元测试。
  * <p>
- * 使用 Mockito 模拟 {@link EnvironmentService}, 避免 Spring 容器与数据库依赖。
+ * 使用 Mockito 模拟 {@link EnvironmentService}, 隔离外部依赖。
  * 聚焦于变量替换逻辑本身: {{key}} 匹配、多变量、空格容错、未定义保留、
  * 特殊字符 ($ / \\) 处理、Map/KeyValue 解析。
  */

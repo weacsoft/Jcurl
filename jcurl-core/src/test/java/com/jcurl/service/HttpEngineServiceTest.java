@@ -453,12 +453,25 @@ class HttpEngineServiceTest {
 
     @Test
     void shouldParseResolvePinning() throws Exception {
-        // 验证 dnsFor 对匹配的 host 返回固定地址
+        // 验证 dnsFor 对匹配的 host 返回固定地址 (IPv4)
         okhttp3.Dns dns = HttpEngineService.dnsFor("example.com:443:127.0.0.1");
         assertNotNull(dns);
         java.util.List<java.net.InetAddress> pinned = dns.lookup("example.com");
         assertEquals(1, pinned.size());
         assertEquals("127.0.0.1", pinned.get(0).getHostAddress());
+        // 未匹配的主机名回退系统解析
+        assertNotNull(dns.lookup("other.com"));
+    }
+
+    @Test
+    void shouldParseBracketedIpv6Resolve() throws Exception {
+        // IPv6 地址须使用方括号; 匹配主机名返回钉住地址
+        okhttp3.Dns dns = HttpEngineService.dnsFor("localhost:80:[::1]");
+        assertNotNull(dns);
+        java.util.List<java.net.InetAddress> pinned = dns.lookup("localhost");
+        assertEquals(1, pinned.size());
+        // getHostAddress 返回展开形式
+        assertEquals("0:0:0:0:0:0:0:1", pinned.get(0).getHostAddress());
     }
 
     @Test
@@ -467,8 +480,84 @@ class HttpEngineServiceTest {
         // 端口段非法
         assertThrows(IllegalArgumentException.class,
                 () -> HttpEngineService.dnsFor("example.com:abc:127.0.0.1"));
-        // 地址段不是合法 IP(含冒号但非括号 IPv6)
+        // 未用方括号包裹的裸 IPv6 (含冒号, 无法可靠切分)
         assertThrows(IllegalArgumentException.class,
-                () -> HttpEngineService.dnsFor("example.com:443:127.0.0.1:18723"));
+                () -> HttpEngineService.dnsFor("example.com:443:2001:db8::1"));
+        // 缺少 address 段
+        assertThrows(IllegalArgumentException.class,
+                () -> HttpEngineService.dnsFor("example.com:443"));
+    }
+
+    // ===== 回归: deflate 两种封装 (zlib 与裸 deflate) 都必须能解压 =====
+
+    @Test
+    void shouldDecompressDeflateZlib() throws Exception {
+        String originalBody = "<html><body>zlib-deflate</body></html>";
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.DeflaterOutputStream dos = new java.util.zip.DeflaterOutputStream(bos)) {
+            dos.write(originalBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        byte[] zlib = bos.toByteArray();
+
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Encoding", "deflate")
+                .setHeader("Content-Type", "text/html")
+                .setBody(new okio.Buffer().write(zlib)));
+
+        ResponseData response = httpEngine.execute(new RequestConfig("GET", server.url("/zlib").toString()), "test");
+        assertEquals(200, response.getStatusCode());
+        assertEquals(originalBody, response.getBody());
+    }
+
+    @Test
+    void shouldDecompressDeflateRaw() throws Exception {
+        String originalBody = "<html><body>raw-deflate</body></html>";
+        // Java 8 没有 Deflater(boolean nowrap); 用标准 Deflater(zlib) 输出, 再剥掉 2 字节头 + 4 字节 Adler-32 校验得到裸 deflate
+        java.io.ByteArrayOutputStream zlibOut = new java.io.ByteArrayOutputStream();
+        java.util.zip.Deflater d = new java.util.zip.Deflater();
+        d.setInput(originalBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        d.finish();
+        byte[] tmp = new byte[4096];
+        int n;
+        while ((n = d.deflate(tmp)) > 0) {
+            zlibOut.write(tmp, 0, n);
+        }
+        d.end();
+        byte[] zlibBytes = zlibOut.toByteArray();
+        // 校验 zlib 封装完整 (首字节 0x78 = CM 8 + CINFO 7; 末尾 4 字节为 Adler-32)
+        assertEquals((byte) 0x78, zlibBytes[0], "zlib 头 CMF 应为 0x78");
+        byte[] raw = new byte[zlibBytes.length - 6];
+        System.arraycopy(zlibBytes, 2, raw, 0, raw.length);
+
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Encoding", "deflate")
+                .setHeader("Content-Type", "text/html")
+                .setBody(new okio.Buffer().write(raw)));
+
+        ResponseData response = httpEngine.execute(new RequestConfig("GET", server.url("/raw").toString()), "test");
+        assertEquals(200, response.getStatusCode());
+        assertEquals(originalBody, response.getBody());
+    }
+
+    @Test
+    void shouldDecompressGzip() throws Exception {
+        String originalBody = "<html><body>gzip-body</body></html>";
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream gos = new java.util.zip.GZIPOutputStream(bos)) {
+            gos.write(originalBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        byte[] gz = bos.toByteArray();
+
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Encoding", "gzip")
+                .setHeader("Content-Type", "text/html")
+                .setBody(new okio.Buffer().write(gz)));
+
+        ResponseData response = httpEngine.execute(new RequestConfig("GET", server.url("/gz").toString()), "test");
+        assertEquals(200, response.getStatusCode());
+        assertEquals(originalBody, response.getBody());
     }
 }

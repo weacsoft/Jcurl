@@ -377,7 +377,7 @@ public class CookieService {
         entry.setSecure(secure);
         entry.setHttpOnly(httpOnly);
         getCurrentStore().computeIfAbsent(domainKey, k -> new ConcurrentHashMap<>()).put(name, entry);
-        log.info("Cookie 已存储: {}={} (domain={}, path={})", name, value, domainKey, path);
+        log.debug("Cookie 已存储: {}={} (domain={}, path={})", name, value, domainKey, path);
         persist();
     }
 

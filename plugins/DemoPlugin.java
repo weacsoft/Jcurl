@@ -28,7 +28,7 @@ import java.util.UUID;
  *   <li>指标采集:采集响应体大小(KB)和是否成功两个自定义指标</li>
  * </ul>
  * <p>
- * 安装方法: 将此文件复制到 ~/.api-client/plugins/ 目录,或在插件管理对话框中安装。
+ * 安装方法: 将此文件复制到数据目录下的 plugins/ 目录(默认 .api-client/plugins/,相对当前工作目录),或在插件管理对话框中安装。
  */
 @JcurlPlugin(
         name = "演示插件",

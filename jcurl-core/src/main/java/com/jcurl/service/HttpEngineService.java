@@ -8,6 +8,7 @@ import com.jcurl.plugin.model.component.QueryParam;
 import com.jcurl.plugin.model.dto.RequestConfig;
 import com.jcurl.plugin.model.dto.ResponseData;
 import com.jcurl.plugin.model.dto.TimingMetrics;
+import com.jcurl.plugin.net.ResolveDns;
 import com.jcurl.plugin.PluginService;
 import com.jcurl.plugin.extension.RequestExecutorExtension;
 import org.slf4j.Logger;
@@ -26,7 +27,6 @@ import okhttp3.Response;
 import okhttp3.FormBody;
 
 import java.net.InetAddress;
-import java.net.UnknownHostException;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
@@ -51,7 +51,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.InflaterInputStream;
+import java.util.zip.Inflater;
 
 /**
  * HTTP 请求引擎 — 封装 OkHttp,负责请求构建、发送、响应解析、性能指标采集。
@@ -579,6 +579,7 @@ public class HttpEngineService {
     /**
      * 按响应头 Content-Encoding 解压响应体。
      * 由于默认请求头带上了 Accept-Encoding: gzip, deflate, OkHttp 不再自动解压, 需手动处理。
+     * deflate 既可能是 zlib 封装(带 2 字节头)也可能是裸 deflate, 此处两种都尝试。
      */
     private byte[] decompressIfNeeded(byte[] bytes, String contentEncoding) {
         if (bytes == null || bytes.length == 0 || contentEncoding == null || contentEncoding.trim().isEmpty()) {
@@ -591,14 +592,45 @@ public class HttpEngineService {
                     return readAllBytes(gis);
                 }
             } else if (enc.contains("deflate")) {
-                try (InflaterInputStream iis = new InflaterInputStream(new ByteArrayInputStream(bytes))) {
-                    return readAllBytes(iis);
+                byte[] out = inflateDeflate(bytes, false);
+                if (out == null) {
+                    out = inflateDeflate(bytes, true);
+                }
+                if (out != null) {
+                    return out;
                 }
             }
         } catch (IOException e) {
             log.warn("解压响应体失败 ({}): {}", enc, e.getMessage());
         }
         return bytes;
+    }
+
+    /**
+     * 用 {@link Inflater} 解压 deflate 字节。
+     *
+     * @param zlib true 表示数据带 zlib 封装(带 2 字节头), false 表示裸 deflate
+     * @return 解压后的字节; 数据与该封装方式不符(截断/错配)时返回 null
+     */
+    private static byte[] inflateDeflate(byte[] bytes, boolean zlib) {
+        Inflater inflater = new Inflater(zlib);
+        inflater.setInput(bytes);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        try {
+            while (!inflater.finished()) {
+                int n = inflater.inflate(buf);
+                if (n == 0) {
+                    break; // 输入耗尽或未结束 → 数据截断或封装错配
+                }
+                out.write(buf, 0, n);
+            }
+            return inflater.finished() ? out.toByteArray() : null;
+        } catch (java.util.zip.DataFormatException e) {
+            return null;
+        } finally {
+            inflater.end();
+        }
     }
 
     /** 读取输入流的全部字节(Java 8 兼容版,等价于 Java 11 的 {@code InputStream#readAllBytes()})。 */
@@ -668,40 +700,24 @@ public class HttpEngineService {
     /**
      * 构建 --resolve 指定的 DNS 解析器。
      * <p>
-     * 格式 {@code host:port:address}:对该 host 的指定端口强制解析到 address;
-     * 未匹配时回退系统默认解析。
+     * 格式 {@code host:port:address}:主机名与 {@code host} 相同(大小写不敏感)时返回钉住的地址,
+     * 其余主机名回退系统解析。IPv6 地址须使用方括号(如 {@code [::1]});
+     * 端口仅用于校验,匹配按主机名进行(各引擎的 DNS 回调只接收主机名)。
+     * 格式非法时抛出 {@link IllegalArgumentException}。
      *
-     * @param resolve 形如 "example.com:443:127.0.0.1" 或 "localhost:80::1"; null/空返回 null
+     * @param resolve 形如 "example.com:443:127.0.0.1" 或 "localhost:0:[::1]"; null/空返回 null
      * @return 自定义 Dns 实现,或 null(不启用)
      */
     static Dns dnsFor(String resolve) {
-        if (resolve == null || resolve.trim().isEmpty()) {
+        ResolveDns.Spec spec = ResolveDns.parse(resolve);
+        if (spec == null) {
             return null;
         }
-        // 从右往左切两个 ':' 得到 host / port / address (支持 IPv6 address)
-        int last = resolve.lastIndexOf(':');
-        int prev = last > 0 ? resolve.lastIndexOf(':', last - 1) : -1;
-        if (last <= 0 || prev <= 0) {
-            throw new IllegalArgumentException("无效的 --resolve 值(应为 host:port:address): " + resolve);
-        }
-        String host = resolve.substring(0, prev).trim();
-        int port;
-        try {
-            port = Integer.parseInt(resolve.substring(prev + 1, last).trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("无效的 --resolve 端口: " + resolve);
-        }
-        String address = resolve.substring(last + 1).trim();
-        final InetAddress pinned;
-        try {
-            pinned = InetAddress.getByName(address);
-        } catch (UnknownHostException e) {
-            throw new IllegalArgumentException("无效的 --resolve 地址: " + address);
-        }
-
+        final InetAddress pinned = spec.getAddressInet();
+        final String host = spec.getHost();
         Dns system = Dns.SYSTEM;
         return (hostname) -> {
-            if (hostname.equalsIgnoreCase(host)) {
+            if (hostname != null && hostname.equalsIgnoreCase(host)) {
                 return java.util.Arrays.asList(pinned);
             }
             return system.lookup(hostname);

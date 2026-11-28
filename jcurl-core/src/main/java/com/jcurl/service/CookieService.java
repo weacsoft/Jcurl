@@ -52,7 +52,7 @@ public class CookieService {
         this.cookiesDir = null;
     }
 
-    /** Spring 注入构造: 启用按集合的 JSON 文件持久化。 */
+    /** 带参构造 (由 AppContext 装配时调用): 启用按集合的 JSON 文件持久化。 */
     public CookieService(ObjectMapper objectMapper, AppProperties properties) {
         this.objectMapper = objectMapper;
         Path base = resolveDataDir(properties);

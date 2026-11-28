@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 网络工具测试 — DnsLookup / TcpPing / TelnetClient。
  * <p>
- * 不依赖 Spring 与 OkHttp 引擎;TCP 类用例使用本地 TCP 回显服务作为端点。
+ * 不依赖 OkHttp 引擎; TCP 类用例使用本地 TCP 回显服务作为端点。
  */
 class NetToolsTest {
 

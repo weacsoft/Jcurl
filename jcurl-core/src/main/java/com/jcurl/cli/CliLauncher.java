@@ -35,7 +35,7 @@ import java.util.List;
  *   <li>0 — 成功</li>
  *   <li>1 — 连接错误</li>
  *   <li>2 — 参数错误</li>
- *   <li>HTTP 状态码末位数字 — 4xx/5xx 错误 (如 404→4)</li>
+ *   <li>22 — HTTP 错误 (4xx/5xx, 对应 curl 的 CURLE_HTTP_RETURNED_ERROR)</li>
  * </ul>
  */
 public class CliLauncher {
@@ -598,7 +598,7 @@ public class CliLauncher {
      * 确定退出码。
      * <ul>
      *   <li>连接错误 (response.error != null) → 1</li>
-     *   <li>HTTP 4xx/5xx → 状态码末位数字 (如 404→4)</li>
+     *   <li>HTTP 4xx/5xx → 22 (curl 的 CURLE_HTTP_RETURNED_ERROR, 与 -f 行为一致)</li>
      *   <li>其他 → 0</li>
      * </ul>
      */
@@ -608,7 +608,7 @@ public class CliLauncher {
         }
         int code = response.getStatusCode();
         if (code >= 400 && code <= 599) {
-            return code % 10;
+            return 22; // CURLE_HTTP_RETURNED_ERROR: 4xx/5xx 统一返回 22, 与 curl -f 一致
         }
         return 0;
     }
@@ -651,7 +651,7 @@ public class CliLauncher {
         sb.append("      --connect-timeout SEC 连接超时 (秒)").append(nl);
         sb.append("  -m, --max-time SEC        最大请求时间 (秒)").append(nl);
         sb.append("  -k, --insecure            跳过 SSL 验证").append(nl);
-        sb.append("      --resolve HOST:PORT:ADDR  自定义 DNS 解析 (地址段须为 IP, IPv6 用 [::1] 括号形式)").append(nl);
+        sb.append("      --resolve HOST:PORT:ADDR  自定义 DNS 解析 (IPv6 地址须用 [::1] 括号形式, 端口 0 表示不限定)").append(nl);
         sb.append("      --url URL             显式指定 URL").append(nl);
         sb.append("  -h, --help                显示帮助信息").append(nl);
         sb.append("      --version             显示版本信息").append(nl);
@@ -678,7 +678,7 @@ public class CliLauncher {
         sb.append("  0     成功").append(nl);
         sb.append("  1     连接错误").append(nl);
         sb.append("  2     参数错误").append(nl);
-        sb.append("  3-9   HTTP 错误 (4xx/5xx 状态码末位数字)").append(nl);
+        sb.append("  22    HTTP 错误 (4xx/5xx, 对应 curl 的 CURLE_HTTP_RETURNED_ERROR)").append(nl);
         sb.append(nl);
         sb.append("示例:").append(nl);
         sb.append("  java -jar jcurl-core.jar https://httpbin.org/get").append(nl);

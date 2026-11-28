@@ -11,9 +11,8 @@
     <artifactId>jcurl-plugin-api</artifactId>
     <description>Jcurl 插件 API 共享模块 — 插件接口 + 模型类 (JDK 8 兼容)</description>
     <properties>
-        <maven.compiler.source>8</maven.compiler.source>
-        <maven.compiler.target>8</maven.compiler.target>
-        <jackson.version>2.19.4</jackson.version>
+        <maven.compiler.release>8</maven.compiler.release>
+        <jackson.version>2.15.4</jackson.version>
     </properties>
     <dependencies>
         <dependency>

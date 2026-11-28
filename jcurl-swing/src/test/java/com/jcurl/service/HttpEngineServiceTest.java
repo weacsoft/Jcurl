@@ -22,8 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * HttpEngineService 单元测试。
  * <p>
  * 使用 MockWebServer 模拟 HTTP 服务器, 验证请求构建和响应处理。
- * HttpEngineService 不依赖 Spring 容器, 直接 new 创建实例。
- * 测试类使用纯 JUnit 5, 不需要 @DataJpaTest 或 @SpringBootTest。
+ * HttpEngineService 直接 new 创建实例, 纯 JUnit 5 单元测试。
  */
 class HttpEngineServiceTest {
 
@@ -471,5 +470,93 @@ class HttpEngineServiceTest {
         assertThat(recordedRequest).isNotNull();
         // 应保留用户手动设置的头, 不被自动认证覆盖
         assertThat(recordedRequest.getHeader("Authorization")).isEqualTo("Bearer manual-token");
+    }
+
+    // ===== 新增: --resolve 自定义 DNS (此前实现存在解析 bug, 补测试) =====
+
+    @Test
+    void shouldBuildResolveDnsIpv4() throws Exception {
+        // 回归: 此前 buildResolveDns 对所有合法值都抛异常 (host 吞并了端口段)
+        okhttp3.Dns dns = HttpEngineService.buildResolveDns("example.com:443:127.0.0.1");
+        java.util.List<java.net.InetAddress> pinned = dns.lookup("example.com");
+        assertThat(pinned).hasSize(1);
+        assertThat(pinned.get(0).getHostAddress()).isEqualTo("127.0.0.1");
+    }
+
+    @Test
+    void shouldBuildResolveDnsIpv6Bracketed() throws Exception {
+        okhttp3.Dns dns = HttpEngineService.buildResolveDns("localhost:80:[::1]");
+        java.util.List<java.net.InetAddress> pinned = dns.lookup("localhost");
+        assertThat(pinned).hasSize(1);
+        // getHostAddress 返回展开形式
+        assertThat(pinned.get(0).getHostAddress()).isEqualTo("0:0:0:0:0:0:0:1");
+    }
+
+    @Test
+    void shouldRejectMalformedResolveDns() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> HttpEngineService.buildResolveDns("not-a-resolve"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> HttpEngineService.buildResolveDns("example.com:443:2001:db8::1"));
+    }
+
+    // ===== 新增: deflate 两种封装 (zlib 与裸 deflate) =====
+
+    @Test
+    void shouldDecompressDeflateZlib() throws Exception {
+        // deflate 带 zlib 封装 (常见于部分中间件)
+        String originalBody = "<html><body>zlib-deflate</body></html>";
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.DeflaterOutputStream dos = new java.util.zip.DeflaterOutputStream(bos)) {
+            dos.write(originalBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        byte[] zlib = bos.toByteArray();
+
+        mockWebServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Encoding", "deflate")
+                .setHeader("Content-Type", "text/html")
+                .setBody(new okio.Buffer().write(zlib)));
+
+        RequestConfig config = new RequestConfig();
+        config.setMethod("GET");
+        config.setUrl(mockWebServer.url("/zlib").toString());
+
+        ResponseData response = service.execute(config);
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getResponseBody()).isEqualTo(originalBody);
+    }
+
+    @Test
+    void shouldDecompressDeflateRaw() throws Exception {
+        // 裸 deflate (无 zlib 头): Java 8 没有 Deflater(boolean nowrap), 用标准 Deflater 再剥头
+        String originalBody = "<html><body>raw-deflate</body></html>";
+        java.io.ByteArrayOutputStream zlibOut = new java.io.ByteArrayOutputStream();
+        java.util.zip.Deflater d = new java.util.zip.Deflater();
+        d.setInput(originalBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        d.finish();
+        byte[] tmp = new byte[4096];
+        int n;
+        while ((n = d.deflate(tmp)) > 0) {
+            zlibOut.write(tmp, 0, n);
+        }
+        d.end();
+        byte[] zlibBytes = zlibOut.toByteArray();
+        byte[] raw = new byte[zlibBytes.length - 6];
+        System.arraycopy(zlibBytes, 2, raw, 0, raw.length);
+
+        mockWebServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Encoding", "deflate")
+                .setHeader("Content-Type", "text/html")
+                .setBody(new okio.Buffer().write(raw)));
+
+        RequestConfig config = new RequestConfig();
+        config.setMethod("GET");
+        config.setUrl(mockWebServer.url("/raw").toString());
+
+        ResponseData response = service.execute(config);
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getResponseBody()).isEqualTo(originalBody);
     }
 }

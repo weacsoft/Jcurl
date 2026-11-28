@@ -2,16 +2,16 @@
 
 > 本文档最初于 2026-07 以 "JPostman-new" 之名编写;2026-11 项目更名为 Jcurl 并完成架构调整,本文档已同步更新为实际实现。
 
-本文档供 Jcurl 的 JavaFX 界面版(模块 `jcurl-javafx`)开发者使用。Jcurl 另有 Swing 界面版(模块 `jcurl-swing`,兼容 Windows 7 / JDK 8)。JavaFX 版采用 JavaFX 25 + JDK 21,提供更现代的交互体验(多选项卡、拖拽排序、CSS 主题等);核心 HTTP 引擎、存储与插件逻辑由 `jcurl-core` 模块提供,JavaFX 层只负责界面,不重复造轮子。
+本文档供 Jcurl 的 JavaFX 界面版(模块 `jcurl-javafx`)开发者使用。Jcurl 另有 Swing 界面版(模块 `jcurl-swing`,兼容 Windows 7 / JDK 8)。JavaFX 版采用 JavaFX 21.0.2 + JDK 21,提供更现代的交互体验(多选项卡、拖拽排序、CSS 主题等);核心 HTTP 引擎、存储与插件逻辑由 `jcurl-core` 模块提供,JavaFX 层只负责界面,不重复造轮子。
 
 ## 1. 项目定位
 
 | 维度 | Swing 版 (jcurl-swing) | JavaFX 版 (jcurl-javafx) |
 |------|------------------------|--------------------------|
-| 界面技术 | Swing + FlatLaf 3.8 | JavaFX 25 |
-| JDK | JDK 8 | JDK 21(构建需 JDK 23+) |
+| 界面技术 | Swing + FlatLaf 3.8 | JavaFX 21.0.2 |
+| JDK | JDK 8(目标字节码) | JDK 21(`--release 21`) |
 | 目标系统 | Windows 7 / Server 2012+ | Windows 10/11 / Linux / macOS |
-| Spring Boot | 2.7.18 | 3.5.16 |
+| 容器 | 无(Spring 已移除,`AppContext` 手动装配) | 无(Spring 已移除,`AppContext` + `JavaFxAppContext` 手动装配) |
 | 核心逻辑 | 自带 `service/`、`model/` 副本(JDK 8 兼容) | 依赖 `jcurl-core` 模块 |
 | 选项卡 | 不支持(单请求模式) | 支持(TabPane, 可关闭、可拖拽) |
 | 拖拽排序 | 不支持 | 支持(集合树、选项卡) |
@@ -25,25 +25,25 @@ JCurl/(Git 仓库根目录,D:\0code\Java\JCurl)
 ├── jcurl-plugin-api/          (共享插件 API, JDK 8, 所有模块依赖)
 │   └── src/main/java/com/jcurl/plugin/
 │       ├── JcurlPlugin.java  ExtensionPoint.java  PluginContext.java
-│       ├── extension/        (RequestInterceptor / ResponseProcessor / VariableFunction ...)
+│       ├── extension/        (RequestInterceptor / ResponseInterceptor / VariableFunctionExtension / MetricsCollectorExtension)
 │       ├── model/dto/        (RequestConfig / ResponseData / TimingMetrics)
 │       ├── model/component/  (Header / QueryParam / RequestBody / FormItem / AuthConfig)
 │       └── net/              (DnsLookup / TcpPing / TelnetClient — 纯 JDK 网络工具)
-├── jcurl-core/               (核心后端 + curl 兼容 CLI, Spring Boot 3.5 / JDK 21)
+├── jcurl-core/               (核心后端 + curl 兼容 CLI, 无 Spring / 目标字节码 JDK 8)
 │   └── src/main/java/com/jcurl/
 │       ├── cli/              (CurlArgParser / CliLauncher — 含 nslookup/ping/tcping/telnet)
 │       ├── service/          (HttpEngineService / CookieService / VariableResolver /
 │       │                      EnvironmentService / CollectionService / HistoryService ...)
-│       ├── model/  config/  store/  plugin/  perf/  http/
-│       └── AppConfig.java    (@SpringBootApplication, scanBasePackages=com.jcurl)
+│       └── model/  config/  store/  plugin/  perf/  http/
+│           (config/AppContext.java — 手动装配全部单例, 无 Spring)
 ├── jcurl-swing/              (Swing 界面, JDK 8 / Win7 兼容, 纯手动装配, 无 Spring)
 │   └── src/main/java/com/jcurl/
-│       ├── JcurlApplication.java  config/JcurlConfig.java
+│       ├── JcurlApplication.java  config/AppContext.java
 │       ├── model/  service/(含自有 HttpEngineService 副本)  store/  plugin/  util/
 │       └── ui/                 (frame/MainFrame + panel/ + dialog/ 含 NetToolsDialog)
-├── jcurl-javafx/             (JavaFX 界面, JavaFX 25 / JDK 21, Spring Boot 3.5.16) ← 本文档主体
+├── jcurl-javafx/             (JavaFX 界面, JavaFX 21.0.2 / JDK 21, 无 Spring) ← 本文档主体
 │   └── src/main/java/com/jcurl/
-│       ├── JcurlApplication.java   Launcher.java   config/AppConfig.java
+│       ├── JcurlApplication.java   Launcher.java   javafx/JavaFxAppContext.java
 │       └── ui/                   (MainView / RequestBuilderView / ResponseView /
 │                                CollectionTreeView / HistoryView / NetworkToolsView ...)
 └── jcurl-plugin-demo/          (示例 JAR 插件, JDK 8)
@@ -71,49 +71,41 @@ jcurl-plugin-demo ──→  jcurl-plugin-api
 两个 UI 版的装配方式独立,互不共享上下文:
 
 - Swing 版:`jcurl-swing` 的 `JcurlApplication.main()` 不调用任何容器:由 `AppContext.create()` 手动装配全部单例(2026-11 起已去除 Spring 依赖,启动时间减半),并在后台线程预热 Jackson 与 OkHttp 类加载,最后在 EDT 中直接 `new MainFrame(...)` 显示窗口。
-- JavaFX 版:`jcurl-javafx` 的 `JcurlApplication.main()` 用 `SpringApplicationBuilder(AppConfig.class)` 启动 Spring Boot 3.5.16 容器,再 `launch()` 启动 JavaFX;`start()` 从容器取 `MainView` Bean,`stop()` 释放视图资源并关闭容器。
+- JavaFX 版:`jcurl-javafx` 的 `JcurlApplication.main()` 直接 `launch(args)`;`start()` 先 `AppContext.prewarmJackson()` 后台预热,再由 `JavaFxAppContext.create()` 装配后端单例(内部调用 `AppContext.create()`)与全部 UI 组件(组件构造需 JavaFX Toolkit 就绪),随后 `prewarmEngine()` 预热 OkHttp,显示主窗口;`stop()` 释放视图资源(WebView 引擎 / 网络工具会话)。
 
-core 层的 Service 全部用 `@Service` / `@Component` 注册,启动时通过 `@ComponentScan("com.jcurl")` 扫描。JavaFX 版启动代码示例:
+core 层与 UI 层的服务均由手动装配容器构造,不使用 Spring 注解:`AppContext.create()` 按拓扑顺序构造 15+ 个单例(OkHttp 客户端、Jackson `ObjectMapper`、各 Service、`PluginService` 等),`HttpEngineService` 懒加载并支持 `prewarmEngine()`;`JavaFxAppContext.create()` 在其之上构造 11 个 UI 组件与 `MainView`。JavaFX 版启动代码:
 
 ```java
 public class JcurlApplication extends Application {
-    private static ConfigurableApplicationContext springContext;
-    private MainView mainView;
+    private JavaFxAppContext ui;
 
     public static void main(String[] args) {
-        // 1. 启动 SpringBoot 容器 (非 Web 模式, 非 headless 以支持 JavaFX GUI)
-        springContext = new SpringApplicationBuilder(AppConfig.class)
-                .web(WebApplicationType.NONE)
-                .headless(false)
-                .run(args);
-        // 2. 启动 JavaFX (阻塞, 直到所有窗口关闭)
-        launch(args);
+        launch(args);                      // 标准 JavaFX 启动
     }
 
     @Override
-    public void start(Stage stage) {
-        // 3. 从 Spring 容器获取主视图 (已注入所需 Service)
-        mainView = springContext.getBean(MainView.class);
-        // 构建 BorderPane 根 + Scene + dark.css, 显示窗口, 调 mainView.initialize()
+    public void start(Stage stage) throws Exception {
+        AppContext.prewarmJackson();       // 后台预热 Jackson 类加载
+        ui = JavaFxAppContext.create();    // 装配 AppContext + 11 个 UI 组件 + MainView
+        ui.core.prewarmEngine();           // 预热 OkHttp 类加载
+        // 构建 BorderPane 根 + Scene(1280x820) + dark.css,显示窗口,调 mainView.initialize()
     }
 
     @Override
     public void stop() {
-        // 4. 窗口关闭时释放视图资源 (WebView 引擎 / 网络工具会话) 并优雅关闭 SpringBoot 容器
-        if (mainView != null) mainView.dispose();
-        if (springContext != null) springContext.close();
+        // 窗口关闭时释放视图资源(WebView 引擎 / 网络工具会话)
+        if (ui != null && ui.mainView != null) ui.mainView.dispose();
     }
 }
 ```
 
 ## 3. 核心层服务接口规范
 
-以下为 `jcurl-core` 中各 Service 的公开方法签名。JavaFX UI 层通过 Spring 注入这些 Service,直接调用。
+以下为 `jcurl-core` 中各 Service 的公开方法签名。所有 Service 由 `AppContext` 手动装配(无 Spring 注解),JavaFX UI 层经 `JavaFxAppContext` 持有,直接调用。
 
 ### 3.1 HttpEngineService — HTTP 请求执行
 
 ```java
-@Service
 public class HttpEngineService {
     // 同步执行, 返回响应数据 (含状态码/响应头/响应体/性能指标/finalUrl)
     ResponseData execute(RequestConfig config, String executionId);
@@ -134,41 +126,39 @@ public class HttpEngineService {
 - Query 参数: URL 的 query 与 Params 表是**双向实时同步的同一份数据** (改 URL 表跟着变, 改表 URL 跟着变); 发送时以 Params 表为唯一权威源重建 query (冲突时表的值胜出, 不会出现重复或旧值); 仅当表无有效条目 (CLI 直接在 URL 键入 ?a=1 的场景) 时保留 URL 自带 query 原样
 - GET/HEAD 带 body: 作为 API 测试工具, 通过反射直接写入 `Request.Builder` 的私有字段放行 body(测试场景常见); 反射失败时回退为无 body 并记录警告。注意: OkHttp 4.12.1 的 MockWebServer 服务端会拒绝 GET/HEAD 携带 body(`readRequest` 抛 `IllegalArgumentException`), 故相关回归测试在构造层(而非端到端)验证 body 未被丢弃; 真实服务端大多忽略 GET body 并正常响应。
 - gzip/deflate 响应自动解压
-- 插件拦截器链: RequestInterceptor → 发送 → ResponseProcessor
+- 插件拦截器链: RequestInterceptor → 发送 → ResponseInterceptor
 - 性能采集: DNS/TCP/TTFB/总时间, 存入 `ResponseData.timing`; 重定向后的最终 URL 存入 `ResponseData.finalUrl`(供 `%{url_effective}`)
 - 记录历史: 调用 `HistoryService.record()`
 
 ### 3.2 DefaultHeaderProvider — 默认头计算与合并
 
 ```java
-@Component
 public class DefaultHeaderProvider {
     // 5 个静态默认头
-    List<KeyValue> getStaticDefaults();
+    List<Header> getStaticDefaults();
     // 根据 body 类型推导 Content-Type
     String getBodyContentType(String bodyType, String rawContentType);
     // 计算发送用的自动头 (静态默认 + body Content-Type, 不含认证头)
-    List<KeyValue> computeAutoHeaders(String bodyType, String rawContentType);
+    List<Header> computeAutoHeaders(String bodyType, String rawContentType);
     // 计算认证派生头 (Basic/Bearer/APIKey in=header)
-    KeyValue getAuthHeader(AuthConfig auth);
+    Header getAuthHeader(AuthConfig auth);
     // 计算界面展示用的自动头 (发送自动头 + 认证派生头)
-    List<KeyValue> computeDisplayAutoHeaders(String bodyType, String rawContentType, AuthConfig auth);
+    List<Header> computeDisplayAutoHeaders(String bodyType, String rawContentType, AuthConfig auth);
     // 合并默认头与用户头 (用户同名头覆盖默认头, 键名忽略大小写)
-    List<KeyValue> mergeEffective(List<KeyValue> autoHeaders, List<KeyValue> userHeaders);
+    List<Header> mergeEffective(List<Header> autoHeaders, List<Header> userHeaders);
 }
 ```
 
 ### 3.3 CookieService — 按集合隔离的 Cookie 管理
 
 ```java
-@Service
 public class CookieService {
     // 切换当前集合上下文 (从磁盘加载该集合的 Cookie)
     void setCurrentCollection(String collectionId);
     String getCurrentCollectionId();
 
     // 自动 Cookie 管理 (引擎层调用)
-    void storeFromResponse(String url, Map<String, String> responseHeaders);
+    void storeFromResponse(String url, List<Header> responseHeaders);
     String getCookiesForUrl(String url);
 
     // CRUD (供 UI 树形表格管理)
@@ -195,127 +185,128 @@ public static class CookieEntry {
 }
 ```
 
-Cookie 持久化路径: `~/.api-client/cookies/{collectionId}.json`
+Cookie 持久化路径: `.api-client/cookies/{collectionId}.json`(数据目录同 §3.9)
 
 ### 3.4 EnvironmentService — 环境变量与全局变量
 
 ```java
-@Service
 public class EnvironmentService {
-    // 获取所有环境
-    List<Environment> getAllEnvironments();
-    Environment getEnvironment(String id);
-    Environment getActiveEnvironment();
-    void setActiveEnvironment(String envId);
-    void createEnvironment(String name);
-    void updateEnvironment(Environment env);
-    void deleteEnvironment(String envId);
+    // 环境 CRUD
+    Environment createEnvironment(String name);
+    List<Environment> listEnvironments();
+    Environment loadEnvironment(String environmentId);
+    void saveEnvironment(Environment environment);
+    void deleteEnvironment(String environmentId);
 
-    // 变量解析用的合并视图
-    // 优先级: 本地 > 环境 > 集合 > 全局
-    Map<String, String> getEffectiveVariables();
-    Map<String, String> getEffectiveVariables(List<Variable> collectionVariables);
+    // 激活环境 (同时只有一个; 切换后变量立即生效)
+    Environment getActiveEnvironment();
+    void setActiveEnvironment(String environmentId);
 
     // 全局变量
-    List<Variable> getGlobalVariables();
-    void setGlobalVariables(List<Variable> variables);
+    GlobalVariables loadGlobals();
+    void saveGlobals(GlobalVariables globals);
 
-    // 集合变量 (存储在 CollectionFile 中, 由 CollectionService 管理)
-    // EnvironmentService 负责合并
+    // 构建变量解析作用域 (4 级: 本地 > 环境 > 集合 > 全局)
+    VariableScope buildScope(Collection collection);
+    VariableScope buildEmptyScope();
 }
 ```
 
-Variable 模型:
+Variable 模型(`com.jcurl.plugin.model.component.Variable`):
 ```java
 public class Variable {
     String key;
     String value;
+    boolean secret;        // 敏感变量: 界面掩码显示 ******, 存储时 Base64 编码
     String description;
-    boolean secret;    // 敏感变量: 界面掩码显示 ******
+    boolean enabled;       // 默认 true; false 时不参与解析
 }
 ```
 
 ### 3.5 VariableResolver — 变量解析
 
 ```java
-@Service
 public class VariableResolver {
-    // 解析 {{key}} 占位符, 支持 4 级作用域
-    String resolve(String raw);
-    String resolve(String raw, List<Variable> collectionVariables, Map<String, String> localVariables);
+    // 解析 {{key}} 占位符, 按 VariableScope 的 4 级作用域取值
+    // (优先级: 本地 > 环境 > 集合 > 全局)
+    String resolve(String raw, VariableScope scope);
 
-    // 批量解析 KeyValue 列表
-    List<KeyValue> resolveKeyValues(List<KeyValue> kvs);
-    List<KeyValue> resolveKeyValues(List<KeyValue> kvs, List<Variable> collectionVariables, Map<String, String> localVariables);
+    // 获取可用变量名 (用于自动补全), 返回带作用域标注的条目
+    List<VariableEntry> listAvailable(VariableScope scope);
 
-    // 解析 Map
-    Map<String, String> resolveMap(Map<String, String> input);
-
-    // 获取可用变量名 (用于自动补全)
-    List<String> getAvailableVariableNames();
-    List<String> getAvailableVariableNames(List<Variable> collectionVariables);
+    // 敏感变量编解码 (存储时 Base64, 界面掩码显示 ******)
+    static String encodeSecret(String plainValue);
+    static String decodeSecret(String encodedValue);
 }
 ```
+
+VariableScope 为不可变对象,构造函数一次性传入 4 级变量来源:`new VariableScope(Map<String,String> local, Environment activeEnvironment, Collection collection, GlobalVariables globals)`。
 
 动态变量函数 ({{$funcName}} 语法):
 - `{{$timestamp}}` — Unix 时间戳 (秒)
 - `{{$uuid}}` — 随机 UUID
-- `{{$randomInt}}` — 0-10000 随机整数
+- `{{$randomInt}}` — 随机整数 0 到上限(默认 1000,可用第 2 个参数指定上限)
 - `{{$datetime}}` — ISO 日期时间
 
 ### 3.6 CollectionService — 集合管理
 
 ```java
-@Service
 public class CollectionService {
-    List<CollectionFile> getAllCollections();
-    CollectionFile getCollection(String collectionId);
-    CollectionFile createCollection(String name, String description);
-    void saveCollection(CollectionFile collection);
+    // 集合 CRUD
+    Collection createCollection(String name);
+    List<Collection> listCollections();
+    Collection loadCollection(String collectionId);
+    void saveCollection(Collection collection);
     void deleteCollection(String collectionId);
-    void renameCollection(String collectionId, String newName);
 
-    // 文件夹/请求操作
-    void createFolder(String collectionId, String parentId, String name);
-    void createRequest(String collectionId, String parentId, String name);
-    void renameItem(String collectionId, String itemId, String newName);
-    void deleteItem(String collectionId, String itemId);
-    void duplicateItem(String collectionId, String itemId);
-
-    // 请求节点读写
-    RequestNode getRequest(String collectionId, String requestId);
-    void saveRequest(String collectionId, RequestNode request);
+    // 文件夹/请求操作 (parentId 为 null 表示集合根级)
+    FolderNode addFolder(Collection collection, String parentId, String folderName);
+    RequestNode addRequest(Collection collection, String parentId,
+                           String requestName, String method, String url);
+    void moveNode(Collection collection, String nodeId,
+                  String targetParentId, int targetIndex);   // targetIndex=-1 追加到末尾
+    void renameNode(Collection collection, String nodeId, String newName);
+    void deleteNode(Collection collection, String nodeId);
+    RequestNode duplicateRequest(Collection collection, String nodeId);   // 深拷贝, 名称追加 "(副本)"
+    void reorderNodes(Collection collection, String parentId, List<String> nodeIds);
 }
 ```
 
-CollectionFile 模型:
+Collection 模型(`com.jcurl.model.Collection`):
 ```java
-public class CollectionFile {
+public class Collection {
     String id;
     String name;
     String description;
     String baseUrl;                    // 集合级 Base URL
-    List<KeyValue> headers;            // 集合级默认头
+    List<Header> headers;              // 集合级默认头
     List<Variable> variables;          // 集合变量
     AuthConfig auth;                   // 集合级认证
     List<CollectionItem> items;        // 递归嵌套 (文件夹/请求)
+    LocalDateTime createdAt;
+    LocalDateTime updatedAt;
 }
 ```
 
-CollectionItem 是接口,实现类:
-- `FolderNode`: name, description, List<CollectionItem> items
-- `RequestNode`: name, method, url, description, params, headers, bodyType, bodyContent, rawContentType, auth
+CollectionItem 是抽象基类(`@JsonTypeInfo` 多态,`type` 区分 folder/request),子类:
+- `FolderNode`: id, name, description, List<CollectionItem> items
+- `RequestNode`: id, name, description, method, url, params, headers, body, auth, preScript, postScript
+
+> Swing 版的 `VariableResolver` 保留了旧版签名(`resolve(String)`、`resolveKeyValues(...)` 等),因为 Swing 模块自带一套 `model/`/`service/` 副本,以 `com.jcurl.model.Variable` 与 `KeyValue` 工作;上表是 core 版签名,JavaFX 版跟随 core。
 
 ### 3.7 HistoryService — 历史记录
 
 ```java
-@Service
 public class HistoryService {
     HistoryRecord record(RequestConfig config, ResponseData response);
-    List<HistoryRecord> getAllHistory();
-    List<HistoryRecord> search(String keyword, String method);
-    void deleteHistory(String id);
-    void clearAllHistory();
+    List<HistoryRecord> listHistory();
+    HistoryRecord getHistory(String id);
+    List<HistoryRecord> searchHistory(String keyword);
+    List<HistoryRecord> filterHistory(String method, Integer statusCode,
+                                       LocalDateTime startTime, LocalDateTime endTime);
+    boolean deleteHistory(String id);
+    void clearHistory();
+    int getHistoryCount();
 }
 ```
 
@@ -350,50 +341,66 @@ public class HistoryRecord {
 }
 ```
 
-### 3.8 PluginManager — 插件管理
+### 3.8 PluginService — 插件管理
 
 ```java
-@Service
-public class PluginManager {
-    void loadPlugin(File jarFile) throws Exception;
-    void unloadPlugin(String pluginId);
-    List<PluginInfo> getLoadedPlugins();
-    List<RequestInterceptor> getRequestInterceptors();
-    List<ResponseProcessor> getResponseProcessors();
-    List<VariableFunction> getVariableFunctions();
+public class PluginService {
+    // 调用入口 (引擎层)
+    RequestConfig beforeRequest(RequestConfig config);
+    ResponseData afterResponse(ResponseData response, RequestConfig config);
+    String resolveCustomFunction(String functionName, String args);
+    RequestExecutorExtension findRequestExecutor(RequestConfig config);
+    Map<String, Double> collectMetrics(RequestConfig config, ResponseData response);
+
+    // 管理
+    List<Plugin> listPlugins();
+    int reloadAll();
+    void reloadPlugin(String pluginId);
+    void enablePlugin(String pluginId);
+    void disablePlugin(String pluginId);
+    Plugin installPlugin(Path sourceFile);   // 仅 .java / .jar; .java 需编译器可用
+    void unloadPlugin(String pluginId);      // 从注册表移除, 源文件保留
+    Path getPluginsDir();
+    ExtensionRegistry getRegistry();
+    PluginContext getPluginContext();
 }
 ```
 
-PluginInfo:
+Plugin 元数据(`com.jcurl.plugin.Plugin`):
 ```java
-public class PluginInfo {
-    String name;
-    String version;
-    String description;
-    String filePath;      // JAR 文件路径
-    String status;        // "loaded" / "error"
-    String pluginId;      // "name-version"
+public class Plugin {
+    String id, name, description, version, author;
+    String sourceFile;                  // 源文件路径
+    boolean enabled;
+    LoadStatus status;                 // UNLOADED / LOADED / FAILED / DISABLED
+    String errorMessage;
+    List<String> extensionPoints;
+    LocalDateTime loadedAt;
 }
 ```
 
 ### 3.9 数据存储层
 
-所有数据存储在 `~/.api-client/` 目录:
+所有数据存储在数据目录 `.api-client/`(默认位于当前工作目录;可通过 JVM 属性 `jcurl.data-dir` 或环境变量 `JCURL_DATA_DIR` 覆盖,由 `AppContext.resolveDataDir()` 决定)。应用启动时自动创建以下子目录:
 
 ```
-~/.api-client/
+.api-client/
 ├── collections/
-│   ├── {collectionId}.json       (集合文件, 含请求树)
-│   └── ...
-├── environments.json             (环境列表 + 激活环境)
-├── global-variables.json         (全局变量)
+│   └── {collectionId}.json       (集合文件, 含请求树)
+├── environments/
+│   └── {environmentId}.json      (每个环境一个文件)
+├── globals.json                  (全局变量)
 ├── history.json                  (历史记录, 默认保留 500 条)
-├── settings.json                 (应用设置: 主题、历史数量限制等)
+├── settings.json                 (应用设置: 激活环境、历史数量限制等)
+├── reports/                      (性能测试报告导出)
 ├── cookies/
 │   ├── {collectionId}.json       (按集合隔离的 Cookie)
 │   └── __global__.json           (无集合上下文时的全局 Cookie)
 └── plugins/
-    └── loaded/                   (已加载的插件 JAR)
+    ├── *.java / *.jar            (插件源文件直接位于 plugins/ 根目录, 启动时扫描加载)
+    ├── loaded/                   (存储层自动创建, 预留)
+    ├── disabled/                 (存储层自动创建, 预留)
+    └── logs/                     (存储层自动创建, 预留)
 ```
 
 ## 4. 数据模型定义
@@ -406,7 +413,7 @@ public class RequestConfig {
     String url;
     List<QueryParam> params;            // URL 查询参数
     List<Header> headers;               // 用户自定义头 (不含默认头)
-    RequestBody body = new RequestBody("none");  // none/form-data/urlencoded/raw/binary
+    RequestBody body = new RequestBody("none");  // none/form-data/x-www-form-urlencoded/raw/binary
     AuthConfig auth = AuthConfig.none();
     boolean includeCookies = true;
     boolean followRedirects = false;     // 自动重定向 (默认 false, 对应 curl 不带 -L)
@@ -421,11 +428,11 @@ public class RequestConfig {
 RequestBody(请求体):
 ```java
 public class RequestBody {
-    String type = "none";        // none/form-data/urlencoded/raw/binary
-    String content;              // raw 文本 / urlencoded 文本
-    String rawType = "json";     // raw 模式格式 (json/xml/html/text/javascript)
+    String type = "none";        // none / form-data / x-www-form-urlencoded / raw / binary
+    String content;              // raw 文本
+    String rawType = "json";     // raw 模式格式 (json / xml / html / text)
     String rawContentType;       // 完整 Content-Type (如 application/json; charset=utf-8, 留空按 rawType 推导)
-    List<FormItem> formItems;    // form-data 项 (key/value/type/filePath/fileContent/fileName/mimeType)
+    List<FormItem> formItems;    // form-data 项 (key/value/type/filePath/fileContent/fileName/mimeType/enabled/description)
     String filePath;             // binary: 文件路径
     String fileContent;          // binary/form-data 文件: base64 内容 (与 filePath 二选一)
     String fileName;
@@ -455,31 +462,24 @@ public class ResponseData {
 
 ```java
 public class AuthConfig {
-    String type = "none";               // none/basic/bearer/apikey
-    // Basic
-    String basicUsername;
-    String basicPassword;
-    // Bearer
-    String bearerToken;
-    // API Key
-    String apiKeyName;
-    String apiKeyValue;
-    String apiKeyIn;                    // "header" / "query"
+    String type = "none";               // none / basic / bearer / apikey / inherit(仅 RequestNode 用)
+    String username;                    // basic
+    String password;                    // basic
+    String token;                       // bearer
+    String key;                         // apikey: 头名或参数名
+    String value;                       // apikey: 值
+    String addTo = "header";            // apikey: header / query
 
-    boolean isEmpty();                  // type 为 none 或关键字段为空时返回 true
+    static AuthConfig none();
+    static AuthConfig inherit();
 }
 ```
 
-### 4.4 KeyValue
+> 认证派生头由引擎层在发送时添加:Basic → `Authorization: Basic <base64(username:password)>`;Bearer → `Authorization: Bearer <token>`;APIKey in=header → `<key>: <value>`;APIKey in=query → 追加同名 query 参数。
 
-```java
-public class KeyValue {
-    String key;
-    String value;
-    String description;
-    boolean enabled = true;
-}
-```
+### 4.4 Header / QueryParam
+
+core 层不使用独立的 `KeyValue` 类型,请求参数与请求头直接使用 `jcurl-plugin-api` 的 `Header` 与 `QueryParam`(两者字段相同:key、value、description、enabled,enabled 默认 true)。仅 Swing 模块自带一个 `com.jcurl.model.KeyValue`(key/value/description/enabled),供其 UI 表格使用。
 
 ## 5. 功能详情
 
@@ -491,10 +491,10 @@ public class KeyValue {
 | URL 输入 | 支持 `{{variable}}` 变量占位符, 输入时自动补全可用变量 |
 | Params 面板 | 键值表格 (启用/键/值/描述), 修改后实时同步到 URL query string; 支持文本模式切换 |
 | Headers 面板 | 键值表格, 用户只输入自定义头; "显示默认头"按钮展示自动头 (只读, 灰色); 用户同名头覆盖默认头 |
-| Body 面板 | 5 种类型: none / form-data / urlencoded / raw / binary; 类型切换时刷新默认 Content-Type |
+| Body 面板 | 5 种类型: none / form-data / x-www-form-urlencoded / raw / binary; 类型切换时刷新默认 Content-Type |
 | form-data | 表格 (启用/键/值/类型/描述), 类型=文本/文件, 文件类型弹出文件选择器; 空表单允许提交 |
-| urlencoded | 键值表格 |
-| raw | 文本编辑器 + Content-Type 下拉 (Raw/JSON/XML/HTML/Text/JavaScript); "格式化"按钮格式化 JSON/XML |
+| x-www-form-urlencoded | 键值表格 |
+| raw | 文本编辑器 + Content-Type 下拉 (JSON/XML/HTML/Text); "格式化"按钮格式化 JSON/XML |
 | binary | 文件路径输入 + 浏览按钮 |
 | Auth 面板 | 4 种: none/basic/bearer/apikey; apikey 的 in 可选 header/query; 输入内容时实时刷新默认头展示 |
 | 自动重定向 | 复选框(**默认不勾选**), 勾选后跟随 301/302; 取消则返回原始重定向响应 |
@@ -512,7 +512,7 @@ public class KeyValue {
   - `Accept-Language: zh-CN,zh;q=0.9`
   - `Cache-Control: no-cache`
 - body 推导的 Content-Type (根据 body 类型自动设置):
-  - urlencoded → `application/x-www-form-urlencoded`
+  - x-www-form-urlencoded → `application/x-www-form-urlencoded`
   - form-data → `multipart/form-data` (含 boundary, 由 OkHttp 自动生成)
   - raw → 用户选择的 Content-Type
   - binary → `application/octet-stream`
@@ -594,20 +594,20 @@ public class KeyValue {
 
 | 功能 | 说明 |
 |------|------|
-| 插件接口 | `JcurlPlugin`(基础)+ `RequestInterceptor` / `ResponseProcessor` / `VariableFunction`(可选扩展) |
+| 插件接口 | 基类注解 `@JcurlPlugin` + 4 个可选扩展点接口: `RequestInterceptor` / `ResponseInterceptor` / `VariableFunctionExtension` / `MetricsCollectorExtension`(另有 core 层的 `RequestExecutorExtension`) |
 | 加载方式 | 类扫描(查找 `@JcurlPlugin` 注解且实现扩展点接口的类, 不使用 ServiceLoader SPI), 每个 JAR 独立 ClassLoader |
-| 安装 | 文件选择器选 .jar, 后台线程加载 (SwingWorker/Task), 进度提示 |
-| 卸载 | 选中插件确认后卸载, 后台线程执行 |
-| 管理界面 | 表格: 名称/版本/状态/描述/ID/文件路径 + 右键卸载 |
+| 安装 | 文件选择器选 .java / .jar, 后台线程加载 (SwingWorker/Task), 进度提示 |
+| 卸载 | 选中插件确认后卸载, 后台线程执行;源文件保留,下次启动会重新加载 |
+| 管理界面 | 表格: 名称/版本/状态/描述/ID/文件路径 + 右键卸载/启用/禁用 |
 
 ### 5.10 性能测试
 
 | 功能 | 说明 |
 |------|------|
-| 配置 | 并发数、请求次数、间隔 |
-| 执行 | 后台线程池并发执行, 实时显示进度 |
-| 结果 | 总请求数、成功/失败数、平均/最小/最大响应时间、QPS |
-| 导出 | Jcurl JavaFX 版可增加 HTML/CSV 报告导出 |
+| 配置 | 负载模型(恒定/渐增/阶梯/波浪)、最大并发数(VU)、持续时间、请求间隔、超时 |
+| 执行 | 后台线程池按 VU 并发执行, 每秒采样, 实时显示进度 |
+| 结果 | 总请求数、成功/失败数、RPS、平均/最小/最大延迟、P50/P90/P95/P99 分位 |
+| 导出 | JavaFX 版支持 HTML / JSON / CSV 报告导出(`ReportExporter`);Swing 版为固定 VU 模型, 暂不支持报告导出 |
 
 ### 5.11 主题与设置
 
@@ -670,7 +670,7 @@ Jcurl JavaFX 版需要实现的 UI 组件, 对应 Swing 版的每个 Panel/Dialo
 
 ## 7. 打包方式
 
-两个 UI 版是独立 Maven 模块,各自产出可执行 fat-jar(spring-boot-maven-plugin 打包格式,BOOT-INF 布局供插件系统使用),无需 Profile 切换。
+两个 UI 版是独立 Maven 模块,各自产出可执行 fat-jar(BOOT-INF 布局,供插件系统的 JavaSourceCompiler 提取 classpath;spring-boot-maven-plugin 仅用作打包器,项目本身不依赖 Spring),无需 Profile 切换。
 
 ### 7.1 Win7 版(Swing, JDK 8)
 
@@ -683,7 +683,7 @@ mvn -pl jcurl-swing -am package
 ### 7.2 Win11 版(JavaFX, JDK 21)
 
 ```bash
-# 注: JavaFX 25 的 class 版本要求构建 JDK 23+; 产物为 Java 21 字节码
+# 注: 本模块 --release 21, 需用 JDK 21 构建; 产物为 Java 21 字节码
 mvn -pl jcurl-javafx -am package
 # 产物: jcurl-javafx/target/jcurl-javafx-0.1.0.jar
 # 运行: java -jar jcurl-javafx-0.1.0.jar (JDK 21+)
@@ -702,10 +702,10 @@ mvn -pl jcurl-core -am package -DskipTests
 原 2026-07 规划"单体 → 多模块"迁移已于 2026-11 完成, 最终结构为 5 个 Maven 模块(见 §2):
 
 1. `jcurl-plugin-api` — 抽出的共享插件 API(JDK 8, 含请求 DTO / 网络工具)
-2. `jcurl-core` — 核心后端 + curl 兼容 CLI(Spring Boot 3.5 / JDK 21)
+2. `jcurl-core` — 核心后端 + curl 兼容 CLI(无 Spring, AppContext 手动装配, 目标字节码 JDK 8)
 3. `jcurl-swing` — Swing 界面, 保留独立 `service/`/`model/` 副本(JDK 8 / Win7 兼容, 纯手动装配, 无 Spring)
-4. `jcurl-javafx` — JavaFX 界面, 依赖 `jcurl-core`(JavaFX 25 / JDK 21, Spring Boot 3.5.16)
+4. `jcurl-javafx` — JavaFX 界面, 依赖 `jcurl-core`(JavaFX 21.0.2 / JDK 21, 无 Spring)
 5. `jcurl-plugin-demo` — 示例 JAR 插件
 
-说明: 早期规划设想两个 UI 共享同一个 `jpostman-core` + `jpostman-app` 启动器 + Profile 切换。实际落地时, 为保证 Swing 的 JDK 8 兼容(无法依赖 Spring Boot 3.x / JDK 17+ 的 core),让 swing 自带一份 core 代码副本, 共享部分收敛到 `jcurl-plugin-api`。因此没有 `jpostman-app` 聚合启动器, 也没有 Profile。
+说明: 早期规划设想两个 UI 共享同一个 `jpostman-core` + `jpostman-app` 启动器 + Profile 切换。实际落地时, `jcurl-swing` 保留一份独立的 `service/`/`model/` 代码副本, 不依赖 `jcurl-core`;两个 UI 的共享部分收敛到 `jcurl-plugin-api`(请求 DTO / 插件 API / 网络工具)。因此没有 `jpostman-app` 聚合启动器, 也没有 Profile。
 

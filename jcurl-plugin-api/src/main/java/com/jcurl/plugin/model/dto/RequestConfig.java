@@ -39,7 +39,8 @@ public class RequestConfig {
     private Integer callTimeoutMs;
     /**
      * 自定义 DNS 解析 (curl --resolve), 格式 host:port:address,
-     * 如 "example.com:443:127.0.0.1" 或 "localhost:80::1"; null 表示不启用
+     * 如 "example.com:443:127.0.0.1" 或 "localhost:0:[::1]" (IPv6 须用方括号, 端口 0 表示不限定);
+     * 匹配按主机名进行, 端口仅用于校验; null 表示不启用
      */
     private String resolve;
 

@@ -8,7 +8,7 @@ import java.nio.file.Path;
  * 这是最小化的共享接口,所有版本 (core/JavaFX/Swing) 都实现此接口。
  * core 版本通过 CorePluginContext (extends PluginContext) 提供额外服务访问。
  * <p>
- * 插件通过此接口访问宿主功能,避免直接依赖 Spring 容器。
+ * 插件通过此接口访问宿主功能, 避免直接依赖宿主内部实现。
  */
 public interface PluginContext {
 

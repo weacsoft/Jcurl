@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * 性能测试执行引擎。
  * <p>
- * 支持负载模型: fixed, rampup, spike, peak。
+ * 支持负载模型: fixed(已实现); rampup / spike / peak 已在配置与对话框中定义, 尚未实现。
  * 使用线程池模拟虚拟用户(VUs), 每个 VU 循环执行请求序列。
  */
 public class LoadTestService {

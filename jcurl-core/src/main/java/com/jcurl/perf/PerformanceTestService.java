@@ -8,7 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.util.function.Consumer;
 
 /**
- * 性能测试服务 — Spring 集成层,封装 {@link PerformanceTestEngine}。
+ * 性能测试服务 — 封装 {@link PerformanceTestEngine}, 由 AppContext 手动装配。
  * <p>
  * 提供性能测试的启动、取消、状态查询接口,供 UI 层调用。
  */

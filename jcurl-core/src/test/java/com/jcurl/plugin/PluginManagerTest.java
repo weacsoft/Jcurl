@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 插件系统测试 — 验证 PluginManager、JavaSourceCompiler、ExtensionRegistry 核心功能。
  * <p>
- * 不依赖 Spring 容器,直接构造组件测试,保证隔离性。
+ * 直接构造组件测试, 保证隔离性。
  */
 class PluginManagerTest {
 

@@ -540,7 +540,7 @@ public class MainView {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
         alert.setTitle("关于");
         alert.setHeaderText("Jcurl");
-        alert.setContentText("JavaFX 21 桌面 API 客户端\nJDK 17+ / SpringBoot 3.2 / Win11 优化版\n\n支持: HTTP 请求 / 集合管理 / 环境变量 / 插件系统 / 性能测试");
+        alert.setContentText("JavaFX 21 桌面 API 客户端\nJDK 17+ / 无 Spring (AppContext 手动装配) / Win11 优化版\n\n支持: HTTP 请求 / 集合管理 / 环境变量 / 插件系统 / 性能测试");
         alert.showAndWait();
     }
 

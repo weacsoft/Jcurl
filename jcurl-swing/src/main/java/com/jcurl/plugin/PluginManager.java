@@ -213,7 +213,7 @@ public class PluginManager {
 
     /**
      * 加载单个 .jar 插件: 使用 URLClassLoader 加载 JAR,扫描所有 .class 文件查找 ExtensionPoint 实现。
-     * 不使用 ServiceLoader SPI 机制,改为直接类扫描,更灵活。
+     * 不使用 ServiceLoader SPI 机制,改为直接类扫描查找 ExtensionPoint 实现类。
      *
      * @param jarFile .jar 文件路径
      */
@@ -515,7 +515,7 @@ public class PluginManager {
      * <p>
      * 缓存目录: {@code ./.api-client/classpath-cache/}(当前工作目录下),
      * 按 fat jar 的最后修改时间 + 大小判断缓存有效性。首次提取较慢(3~4 秒),
-     * 后续启动直接复用缓存,基本零开销。
+     * 后续启动直接复用缓存,开销可忽略。
      *
      * @return 提取后的 classpath 字符串(多个路径用路径分隔符连接),非 fat jar 环境返回 null
      */
@@ -970,7 +970,7 @@ public class PluginManager {
      * 去除 Java 源码中的注释 (单行 // 和多行 &#47;* *&#47; )。
      * <p>
      * 保留字符串/字符字面量内的注释标记,避免误删。
-     * 编译时去除注释可避免注释中的特殊字符影响编译。
+     * 编译前去除注释, 避免注释中的特殊字符干扰编译。
      */
     static String stripComments(String source) {
         StringBuilder result = new StringBuilder(source.length());

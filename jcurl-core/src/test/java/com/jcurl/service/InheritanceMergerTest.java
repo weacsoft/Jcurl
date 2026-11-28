@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * InheritanceMerger 单元测试 — 验证集合继承合并逻辑。
  * <p>
- * 纯逻辑测试,不依赖 Spring 容器。
+ * 纯逻辑单元测试, 直接构造被测对象。
  */
 class InheritanceMergerTest {
 

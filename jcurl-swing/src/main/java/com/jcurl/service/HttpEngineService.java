@@ -6,6 +6,7 @@ import com.jcurl.model.AuthConfig;
 import com.jcurl.model.KeyValue;
 import com.jcurl.model.dto.RequestConfig;
 import com.jcurl.model.dto.ResponseData;
+import com.jcurl.plugin.net.ResolveDns;
 import okhttp3.Call;
 import okhttp3.Credentials;
 import okhttp3.Dns;
@@ -36,7 +37,6 @@ import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
-import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
@@ -49,7 +49,6 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.Inflater;
-import java.util.zip.InflaterInputStream;
 
 /**
  * HTTP 请求引擎 — 基于 OkHttp 封装的请求执行服务。
@@ -158,42 +157,23 @@ public class HttpEngineService {
     }
 
     /**
-     * 构建 --resolve 自定义 DNS: host:port:address 三元组, 仅匹配的主机名返回钉住的地址,
-     * 其余主机名回退系统解析。格式非法时抛出 {@link IllegalArgumentException}。
+     * 构建 --resolve 自定义 DNS: 主机名与 {@code host} 相同(大小写不敏感)时返回钉住的地址,
+     * 其余主机名回退系统解析。IPv6 地址须使用方括号(如 {@code [::1]});
+     * 端口仅用于校验,匹配按主机名进行。格式非法时抛出 {@link IllegalArgumentException}。
      */
     static Dns buildResolveDns(String resolve) {
-        int lastColon = resolve.lastIndexOf(':');
-        if (lastColon <= 0) {
-            throw new IllegalArgumentException("无效的 --resolve 值 (应为 host:port:address): " + resolve);
+        ResolveDns.Spec spec = ResolveDns.parse(resolve);
+        if (spec == null) {
+            return Dns.SYSTEM;
         }
-        String host = resolve.substring(0, lastColon);
-        String rest = resolve.substring(lastColon + 1);
-        int midColon = rest.lastIndexOf(':');
-        if (midColon <= 0) {
-            throw new IllegalArgumentException("无效的 --resolve 值 (应为 host:port:address): " + resolve);
-        }
-        String portStr = rest.substring(0, midColon);
-        String addressStr = rest.substring(midColon + 1);
-        int port;
-        try {
-            port = Integer.parseInt(portStr.trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("无效的 --resolve 端口: " + portStr);
-        }
-        if (port <= 0 || port > 65535) {
-            throw new IllegalArgumentException("无效的 --resolve 端口: " + portStr);
-        }
-        final InetAddress pinned;
-        try {
-            pinned = InetAddress.getByName(addressStr.trim());
-        } catch (UnknownHostException e) {
-            throw new IllegalArgumentException("无效的 --resolve 地址: " + addressStr);
-        }
+        final InetAddress pinned = spec.getAddressInet();
+        final String host = spec.getHost();
+        Dns system = Dns.SYSTEM;
         return hostname -> {
-            if (hostname.equalsIgnoreCase(host)) {
+            if (hostname != null && hostname.equalsIgnoreCase(host)) {
                 return java.util.Collections.singletonList(pinned);
             }
-            return Dns.SYSTEM.lookup(hostname);
+            return system.lookup(hostname);
         };
     }
 
@@ -524,15 +504,15 @@ public class HttpEngineService {
             if (cookies != null && !cookies.isEmpty()) {
                 if (!existingHeaderKeys.contains("cookie")) {
                     requestBuilder.addHeader("Cookie", cookies);
-                    log.info("自动附加 Cookie: {}", cookies);
+                    log.debug("自动附加 Cookie: {}", cookies);
                 } else {
-                    log.info("用户已手动设置 Cookie 头, 跳过自动附加");
+                    log.debug("用户已手动设置 Cookie 头, 跳过自动附加");
                 }
             } else {
-                log.info("无匹配的 Cookie 可附加 (url={})", url);
+                log.debug("无匹配的 Cookie 可附加 (url={})", url);
             }
         } else {
-            log.info("已禁用 Cookie 自动附带 (includeCookies=false)");
+            log.debug("已禁用 Cookie 自动附带 (includeCookies=false)");
         }
 
         // 6. 构建 body 并设置 method (GET/HEAD 带 body 时通过反射绕过 OkHttp 限制)
@@ -810,22 +790,46 @@ public class HttpEngineService {
                     return out.toByteArray();
                 }
             } else if ("deflate".equals(encoding)) {
-                // deflate 可能是 zlib 或 raw deflate, 用 Inflater(wrap=false) 兼容两者
-                try (InflaterInputStream iis = new InflaterInputStream(new ByteArrayInputStream(bytes),
-                        new Inflater(true));
-                     ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                    byte[] buffer = new byte[8192];
-                    int read;
-                    while ((read = iis.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
-                    }
-                    return out.toByteArray();
+                // deflate 可能是 zlib 封装(带 2 字节头)也可能是裸 deflate, 两种都尝试
+                byte[] out = inflateDeflate(bytes, false);
+                if (out == null) {
+                    out = inflateDeflate(bytes, true);
+                }
+                if (out != null) {
+                    return out;
                 }
             }
         } catch (IOException e) {
             log.warn("响应体解压失败 ({}), 返回原始字节: {}", encoding, e.getMessage());
         }
         return bytes;
+    }
+
+    /**
+     * 用 {@link Inflater} 解压 deflate 字节。
+     *
+     * @param zlib true 表示数据带 zlib 封装, false 表示裸 deflate
+     * @return 解压后的字节; 数据与该封装方式不符(截断/错配)时返回 null
+     */
+    private static byte[] inflateDeflate(byte[] bytes, boolean zlib) {
+        Inflater inflater = new Inflater(zlib);
+        inflater.setInput(bytes);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        try {
+            while (!inflater.finished()) {
+                int n = inflater.inflate(buf);
+                if (n == 0) {
+                    break; // 输入耗尽但未结束 → 数据截断或封装错配
+                }
+                out.write(buf, 0, n);
+            }
+            return inflater.finished() ? out.toByteArray() : null;
+        } catch (java.util.zip.DataFormatException e) {
+            return null;
+        } finally {
+            inflater.end();
+        }
     }
 
     /**

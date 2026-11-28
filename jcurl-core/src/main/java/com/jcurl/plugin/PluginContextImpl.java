@@ -17,7 +17,7 @@ import java.nio.file.Path;
  * PluginContext 实现 — 为插件提供宿主服务的访问入口。
  * <p>
  * 由 {@link PluginService} 创建,注入所有宿主服务依赖。
- * 插件通过此对象访问 CollectionService、EnvironmentService 等,无需直接依赖 Spring。
+ * 插件通过此对象访问 CollectionService、EnvironmentService 等宿主服务, 无需依赖宿主内部装配。
  * 实现 {@link CorePluginContext} 以暴露 core 特有的服务访问方法。
  */
 public class PluginContextImpl implements CorePluginContext {

@@ -1,6 +1,6 @@
 # Jcurl 项目交接文档(Swing 模块)
 
-> 最后更新: 2026-11-27(2026-11 依赖升级与 bug 修复)
+> 最后更新: 2026-11-28(2026-11 依赖升级、bug 修复与全面审查)
 > 项目路径: `D:\0code\Java\JCurl`(本文档描述其中的 Swing 模块 `jcurl-swing`,JDK 8 / Win7 兼容;项目另含 core / javafx / plugin-api / plugin-demo 模块)
 
 ---
@@ -9,7 +9,7 @@
 
 Jcurl(Swing 模块)是一款基于 Java 的轻量级、纯本地、低内存占用的 API 调试工具,对标 Postman 的核心调试功能。数据全部存储在本地 JSON 文件中,天然支持 Git 版本管理。
 
-**技术规格书**: 用户提供的《Java 版轻量级 API 客户端功能规格说明书（第二版）》，包含6大功能模块 + 辅助功能 + 排除清单。
+**技术规格书**: 用户提供的《Java 版轻量级 API 客户端功能规格说明书(第二版)》,包含 6 大功能模块、辅助功能与排除清单。
 
 ## 二、技术栈
 
@@ -19,22 +19,21 @@ Jcurl(Swing 模块)是一款基于 Java 的轻量级、纯本地、低内存占�
 | 布局管理器 | MigLayout | 11.5.2 |
 | 依赖装配 | AppContext 手动工厂 (2026-11 起无 Spring) | 替代原 SpringBoot 2.7.18 容器 |
 | HTTP 客户端 | OkHttp | 4.12.1 |
-| JSON 处理 | Jackson + jsr310 | 2.13.5 |
-| 编译目标 | `--release 8` (JRE 8 兼容) | JDK 11 开发 |
+| JSON 处理 | Jackson + jsr310 | 2.15.4 |
+| 编译目标 | `--release 8` (JRE 8 兼容) | 以 JDK 8 为目标字节码 |
 | 构建工具 | Maven | - |
-| 测试 | JUnit 5 + MockWebServer | SpringBoot Test |
+| 测试 | JUnit 5 + Mockito + MockWebServer | 34 个测试 |
 
 ### 硬性约束
 - **必须兼容 Windows 7 和 Windows Server 2012**
 - Swing + FlatLaf（不用 JavaFX，避免 JDK 版本绑定）
 - 无 Spring 依赖 (2026-11 去 Spring 化: AppContext 手动装配; 保留 spring-boot-maven-plugin 仅用于 fat-jar 打包)
-- 使用 `javax.persistence.*` 而非 `jakarta.*`（虽然当前已移除 JPA，但如需引入注意此点）
 - `Path.of()` 是 Java 11+，必须用 `Paths.get()`
 - `sorter.setSortKey()` 不存在于 Java 8，用 `sorter.setSortKeys(Collections.singletonList(...))`
 
 ## 三、项目结构
 
-> 下表为 `jcurl-swing` 模块的源码树(JDK 8 / Win7 兼容)。整个 Jcurl 为多模块 Maven 工程,另含 `jcurl-core`(Spring Boot 3.5 / CLI)、`jcurl-javafx`(JavaFX 25 / JDK 21)、`jcurl-plugin-api`(JDK 8 共享插件 API)、`jcurl-plugin-demo`(示例 JAR 插件)。
+> 下表为 `jcurl-swing` 模块的源码树(JDK 8 / Win7 兼容)。整个 Jcurl 为多模块 Maven 工程,另含 `jcurl-core`(核心后端 + curl 兼容 CLI,JDK 8,无 Spring)、`jcurl-javafx`(JavaFX 21 / JDK 21)、`jcurl-plugin-api`(JDK 8 共享插件 API)、`jcurl-plugin-demo`(示例 JAR 插件)。
 
 ```
 D:\0code\Java\JCurl\
@@ -50,14 +49,14 @@ D:\0code\Java\JCurl\
 │       │   ├── dto/                           # RequestConfig / ResponseData 等
 │       │   └── component/                     # Header / QueryParam / RequestBody / FormItem / AuthConfig
 │       └── plugin/net/                        # DnsLookup / TcpPing / TelnetClient (纯 JDK 网络工具)
-├── jcurl-core/                                # 核心后端 + curl 兼容 CLI (Spring Boot 3.5)
+├── jcurl-core/                                # 核心后端 + curl 兼容 CLI (JDK 8, 无 Spring)
 │   └── src/main/java/com/jcurl/
 │       ├── cli/                               # CurlArgParser / CliLauncher (含网络工具子命令)
 │       ├── model/                             # HistoryRecord / CollectionFile 等
 │       ├── service/                           # HttpEngineService / CookieService / VariableResolver 等
 │       ├── plugin/                            # PluginManager / JavaSourceCompiler
 │       └── store/                             # JSON 文件存储层
-├── jcurl-javafx/                              # 现代 GUI (JavaFX 25, JDK 21, Win11)
+├── jcurl-javafx/                              # 现代 GUI (JavaFX 21, JDK 21)
 │   └── src/main/java/com/jcurl/
 │       ├── JcurlApplication.java
 │       └── ui/                                # MainView / RequestBuilderView / NetworkToolsView 等
@@ -123,13 +122,13 @@ D:\0code\Java\JCurl\
 └── jcurl-plugin-demo/                         # 示例 JAR 插件 (JDK 8)
 ```
 
-**源文件统计**(jcurl-swing): 47 个 Java 文件 (main) + 2 个 Java 文件 (test)
+**源文件统计**(jcurl-swing): 46 个 Java 文件 (main) + 2 个 Java 文件 (test)
 
 ## 四、数据存储
 
 ### 目录结构
 ```
-~/.api-client/
+.api-client/          # 位于当前工作目录(可用 jcurl.data-dir / JCURL_DATA_DIR 覆盖)
 ├── collections/          # 每个集合一个 .json 文件 (如 订单服务.json)
 ├── environments/         # 每个环境一个 .json 文件 (如 dev.json)
 ├── plugins/
@@ -143,7 +142,8 @@ D:\0code\Java\JCurl\
 ```
 
 ### JSON 序列化
-- ObjectMapper Bean 在 `JcurlConfig` 中配置: `INDENT_OUTPUT` + `FAIL_ON_UNKNOWN_PROPERTIES=false` + `JavaTimeModule`
+- ObjectMapper 在 `AppContext` 装配时构建: `INDENT_OUTPUT` + `FAIL_ON_UNKNOWN_PROPERTIES=false` + `JavaTimeModule`
+- 数据目录解析优先级: 系统属性 `jcurl.data-dir` > 环境变量 `JCURL_DATA_DIR` > 当前工作目录下的 `.api-client`(默认根目录, 以下结构相对于该根目录)
 - `CollectionItem` 使用 Jackson 多态序列化: `@JsonTypeInfo(property="type")` + `@JsonSubTypes({folder, request})`
 - 文件名安全化: `[^a-zA-Z0-9\u4e00-\u9fa5]` 替换为 `_` (保留字母、数字、汉字)
 
@@ -193,17 +193,18 @@ CollectionFile (集合)
 - **Cookie 自动管理**: 请求前自动添加 Cookie 头，响应后自动存储 Set-Cookie
 - **Content-Type 自动管理**: 在 `buildConfig()` 中计算，仅当用户未手动设置时添加，不修改 headers 面板数据
 - **空 body 处理**: POST/PUT/PATCH 使用 `RequestBody.create("", null)`
-- **插件集成**: 请求前应用 `RequestInterceptor`，响应后应用 `ResponseProcessor`
+- **插件集成**: 请求前应用 `RequestInterceptor`，响应后应用 `ResponseInterceptor`
 
 ### 5.4 插件系统
 
 - **发现机制**: 类扫描 — 在插件目录中查找带 `@JcurlPlugin` 注解且实现扩展点接口的类(不使用 ServiceLoader SPI)
 - **类隔离**: 每个 JAR 使用独立 `URLClassLoader`
-- **扩展点**:
+- **扩展点**(共 4 个):
   - `RequestInterceptor` — 请求发送前修改请求
-  - `ResponseProcessor` — 收到响应后处理数据
-  - `VariableFunction` — 扩展动态变量函数
-- **生命周期**: `onLoad()` / `onUnload()`
+  - `ResponseInterceptor` — 收到响应后处理数据
+  - `VariableFunctionExtension` — 扩展动态变量函数
+  - `MetricsCollectorExtension` — 性能测试中采集自定义指标
+- **生命周期**: 加载(运行时编译 .java 或 URLClassLoader 加载 .jar) / 卸载 / 重载; 插件无回调钩子, 以加载状态(UNLOADED/LOADED/FAILED/DISABLED)管理
 
 ### 5.5 性能测试 (LoadTestService)
 
@@ -242,14 +243,15 @@ CollectionFile (集合)
 ### 编译与测试
 ```
 mvn clean test
-→ Tests run: 25, Failures: 0, Errors: 0, Skipped: 0
+→ jcurl-swing: Tests run: 34, Failures: 0, Errors: 0, Skipped: 0
+→ jcurl-core:  Tests run: 186, Failures: 0, Errors: 0, Skipped: 0
 → BUILD SUCCESS
 ```
 
 ### 启动
 ```
-mvn spring-boot:run
-→ Started JcurlApplication in ~2.1 seconds (冷启动 < 3秒，达标)
+java -jar target/jcurl-swing-0.1.0.jar
+→ 窗口显示约 0.8~0.9 秒 (2026-11 去 Spring 化并预热后)
 → 无异常
 ```
 
@@ -267,7 +269,7 @@ mvn package
 - [x] 模块二: 集合与项目管理 (树形CRUD/集合继承配置/Postman导入/cURL导入/JSON导出)
 - [x] 模块三: 环境与变量管理 (4级作用域/动态变量/Secret变量/环境切换)
 - [x] 模块四: 请求历史 (自动记录/搜索/过滤/删除/清空)
-- [x] 模块五: 插件系统 (接口/SPI发现/3个扩展点/管理界面)
+- [x] 模块五: 插件系统 (类扫描发现/4个扩展点/管理界面)
 - [x] 模块六: 性能测试 (VU配置/fixed负载模型/实时监控/百分位/断言)
 - [x] 辅助: 主题切换/快捷键/字体调节/Cookie管理/右键菜单/表头排序
 - [x] v2架构迁移: SQLite→JSON文件存储
@@ -303,12 +305,12 @@ mvn package
 
 - 沟通语言: **中文**
 - UI 语言: **全中文**
-- 技术栈: PHP, Java (proficient)，jblade/jaravel 框架
+- 技术栈: PHP, Java(熟练),jblade/jaravel 框架
 - 文档: 不要引用未上传到 GitHub 的文件
 - 插件分类: 远程执行与热重载应为独立插件组
-- 插件依赖: 热重载和远程执行插件应依赖 SpringBoot 但不强依赖 jaravel 相关函数
+- 插件依赖: 热重载和远程执行插件应依赖 SpringBoot,但不强依赖 jaravel 相关函数
 - jblade 开发: 增强原生表达式编译能力，而非添加 PHP 转换层
-- 迁移系统: 参考 https://github.com/weacsoft/database-all-support 的实现方式
+- 迁移系统: 参考 weacsoft/database-all-support 仓库的实现方式
 
 ## 十一、规格排除清单 (不需要实现)
 
@@ -330,7 +332,7 @@ cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am clean compile
 cd D:\0code\Java\JCurl; mvn -pl jcurl-swing test
 
 # 启动(Swing 模块)
-cd D:\0code\Java\JCurl; mvn -pl jcurl-swing spring-boot:run
+cd D:\0code\Java\JCurl; java -jar jcurl-swing\target\jcurl-swing-0.1.0.jar
 
 # 打包(Swing 模块)
 cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am package
@@ -338,5 +340,5 @@ cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am package
 # 检查编译错误
 cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am compile 2>&1 | Select-String "ERROR"
 
-# 注: 构建 jcurl-javafx 模块需 JDK 23+(JavaFX 25 的 class 版本要求),其余模块 JDK 21 即可
+# 注: 构建 jcurl-javafx 模块需 JDK 21(该模块 --release 21),其余模块目标字节码为 JDK 8,用 JDK 21 构建即可
 ```

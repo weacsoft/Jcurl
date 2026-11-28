@@ -10,6 +10,7 @@ import com.jcurl.plugin.extension.VariableFunctionExtension;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -32,7 +33,7 @@ import java.util.List;
  * </ul>
  * <p>
  * 安装方法: 在插件管理对话框中选择 jcurl-plugin-demo-0.1.0.jar 文件安装,
- * 或复制到 ~/.api-client/plugins/ 目录。
+ * 或复制到数据目录下的 plugins/ 目录(默认 .api-client/plugins/,相对当前工作目录)。
  */
 @JcurlPlugin(
         name = "JAR 演示插件",
@@ -90,7 +91,7 @@ public class JarDemoPlugin implements RequestInterceptor, ResponseInterceptor, V
 
     @Override
     public List<String> getFunctionNames(PluginContext ctx) {
-        return List.of("urlencode", "rfc1123date");
+        return Arrays.asList("urlencode", "rfc1123date");
     }
 
     @Override
@@ -98,7 +99,9 @@ public class JarDemoPlugin implements RequestInterceptor, ResponseInterceptor, V
         try {
             switch (functionName) {
                 case "urlencode":
-                    return URLEncoder.encode(args != null ? args : "", StandardCharsets.UTF_8);
+                    // URLEncoder.encode(String, Charset) 自 Java 10 起可用,
+                    // --release 8 下只能用 String 形式
+                    return URLEncoder.encode(args != null ? args : "", StandardCharsets.UTF_8.name());
                 case "rfc1123date":
                     return DateTimeFormatter.RFC_1123_DATE_TIME
                             .format(Instant.now().atZone(ZoneId.systemDefault()));
