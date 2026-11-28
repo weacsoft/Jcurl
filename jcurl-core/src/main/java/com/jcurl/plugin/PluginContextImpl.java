@@ -93,20 +93,20 @@ public class PluginContextImpl implements CorePluginContext {
     @Override
     public void log(String level, String message) {
         switch (level.toUpperCase()) {
-            case "ERROR" -> log.error("[Plugin] {}", message);
-            case "WARN" -> log.warn("[Plugin] {}", message);
-            case "DEBUG" -> log.debug("[Plugin] {}", message);
-            default -> log.info("[Plugin] {}", message);
+            case "ERROR": log.error("[Plugin] {}", message); break;
+            case "WARN": log.warn("[Plugin] {}", message); break;
+            case "DEBUG": log.debug("[Plugin] {}", message); break;
+            default: log.info("[Plugin] {}", message); break;
         }
     }
 
     @Override
     public void log(String level, String message, Throwable throwable) {
         switch (level.toUpperCase()) {
-            case "ERROR" -> log.error("[Plugin] {}", message, throwable);
-            case "WARN" -> log.warn("[Plugin] {}", message, throwable);
-            case "DEBUG" -> log.debug("[Plugin] {}", message, throwable);
-            default -> log.info("[Plugin] {}", message, throwable);
+            case "ERROR": log.error("[Plugin] {}", message, throwable); break;
+            case "WARN": log.warn("[Plugin] {}", message, throwable); break;
+            case "DEBUG": log.debug("[Plugin] {}", message, throwable); break;
+            default: log.info("[Plugin] {}", message, throwable); break;
         }
     }
 }

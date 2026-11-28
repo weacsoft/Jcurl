@@ -11,7 +11,6 @@ import com.jcurl.model.RequestNode;
 import com.jcurl.plugin.model.component.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +32,6 @@ import java.util.regex.Pattern;
  *   <li>{@link #exportPostmanV21} — Collection → Postman v2.1 JSON</li>
  * </ul>
  */
-@Service
 public class ImportExportService {
 
     private static final Logger log = LoggerFactory.getLogger(ImportExportService.class);
@@ -166,13 +164,15 @@ public class ImportExportService {
             JsonNode bodyNode = requestNode.get("body");
             String mode = bodyNode.has("mode") ? bodyNode.get("mode").asText() : "raw";
             RequestBody body = request.getBody();
-            body.setType(switch (mode) {
-                case "urlencoded" -> "x-www-form-urlencoded";
-                case "formdata" -> "form-data";
-                case "raw" -> "raw";
-                case "file" -> "binary";
-                default -> "none";
-            });
+            String bodyType;
+            switch (mode) {
+                case "urlencoded": bodyType = "x-www-form-urlencoded"; break;
+                case "formdata": bodyType = "form-data"; break;
+                case "raw": bodyType = "raw"; break;
+                case "file": bodyType = "binary"; break;
+                default: bodyType = "none"; break;
+            }
+            body.setType(bodyType);
 
             if ("raw".equals(mode) && bodyNode.has("raw")) {
                 body.setContent(bodyNode.get("raw").asText());
@@ -232,9 +232,10 @@ public class ImportExportService {
                     String key = item.get("key").asText();
                     String value = item.get("value").asText();
                     switch (key) {
-                        case "key" -> auth.setKey(value);
-                        case "value" -> auth.setValue(value);
-                        case "in" -> auth.setAddTo(value);
+                        case "key": auth.setKey(value); break;
+                        case "value": auth.setValue(value); break;
+                        case "in": auth.setAddTo(value); break;
+                        default: break;
                     }
                 }
             }
@@ -431,7 +432,7 @@ public class ImportExportService {
             RequestBody body = request.getBody();
             body.setType("raw");
             body.setContent(data);
-            if (body.getRawType() == null || body.getRawType().isBlank()) {
+            if (body.getRawType() == null || body.getRawType().trim().isEmpty()) {
                 body.setRawType("text");
             }
         }
@@ -514,13 +515,14 @@ public class ImportExportService {
             RequestBody body = request.getBody();
             if (body != null && !"none".equals(body.getType())) {
                 ObjectNode bodyNode = requestNode.putObject("body");
-                String pmMode = switch (body.getType()) {
-                    case "x-www-form-urlencoded" -> "urlencoded";
-                    case "form-data" -> "formdata";
-                    case "raw" -> "raw";
-                    case "binary" -> "file";
-                    default -> "raw";
-                };
+                String pmMode;
+                switch (body.getType()) {
+                    case "x-www-form-urlencoded": pmMode = "urlencoded"; break;
+                    case "form-data": pmMode = "formdata"; break;
+                    case "raw": pmMode = "raw"; break;
+                    case "binary": pmMode = "file"; break;
+                    default: pmMode = "raw"; break;
+                }
                 bodyNode.put("mode", pmMode);
 
                 if ("raw".equals(pmMode)) {

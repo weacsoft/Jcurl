@@ -1,9 +1,11 @@
 package com.jcurl.store;
+import com.jcurl.config.AppContext;
+import com.jcurl.config.AppProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.io.TempDir;
 
-import com.jcurl.config.AppConfig;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,13 +13,23 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JsonStoreService 集成测试 — 验证 SpringBoot 容器启动与数据目录初始化。
+ * JsonStoreService 集成测试 — 验证数据目录初始化与 JSON 读写。
  */
-@SpringBootTest(classes = AppConfig.class)
 class JsonStoreServiceTest {
 
-    @Autowired
+    @TempDir
+    Path tempDir;
+
     private JsonStoreService storeService;
+
+    @BeforeEach
+    void setUp() {
+        AppProperties props = new AppProperties();
+        props.setDataDir(tempDir.toString());
+        ObjectMapper mapper = AppContext.buildMapper();
+        storeService = new JsonStoreService(mapper, props);
+        storeService.init();
+    }
 
     @Test
     void shouldInitializeAllDataDirectories() {

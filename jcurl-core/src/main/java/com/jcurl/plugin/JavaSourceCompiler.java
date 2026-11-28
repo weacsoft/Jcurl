@@ -58,7 +58,7 @@ public class JavaSourceCompiler {
             log.warn("JDK JavaCompiler 不可用(可能在 JRE 或 fat jar 环境下运行)。插件编译功能将被禁用。"
                     + " 解决方法: 使用 java --add-modules jdk.compiler -jar xxx.jar 启动,或确保 JDK 环境变量正确。");
             this.available = false;
-            this.compileOptions = List.of();
+            this.compileOptions = java.util.Collections.emptyList();
         } else {
             this.available = true;
             // 延迟构建 compileOptions: 只在有 .java 插件需要编译时才提取 fat jar classpath
@@ -144,7 +144,8 @@ public class JavaSourceCompiler {
 
         // 1. 尝试从 URLClassLoader 获取
         ClassLoader cl = Thread.currentThread().getContextClassLoader();
-        if (cl instanceof URLClassLoader urlCl) {
+        if (cl instanceof URLClassLoader) {
+            URLClassLoader urlCl = (URLClassLoader) cl;
             for (URL url : urlCl.getURLs()) {
                 paths.add(url.getFile());
             }
@@ -152,7 +153,7 @@ public class JavaSourceCompiler {
 
         // 2. 从 java.class.path 获取
         String classPath = System.getProperty("java.class.path");
-        if (classPath != null && !classPath.isBlank()) {
+        if (classPath != null && !classPath.trim().isEmpty()) {
             paths.addAll(Arrays.asList(classPath.split(File.pathSeparator)));
         }
 
@@ -180,7 +181,7 @@ public class JavaSourceCompiler {
             if (!isFatJar(jarPath)) return null;
 
             // 缓存目录: .api-client/classpath-cache/ (当前工作目录下)
-            Path cacheDir = Path.of(System.getProperty("user.dir"), ".api-client", "classpath-cache");
+            Path cacheDir = java.nio.file.Paths.get(System.getProperty("user.dir"), ".api-client", "classpath-cache");
             Path cacheMarker = cacheDir.resolve("cache.info");
 
             // 检查缓存是否有效 (fat jar 未修改则复用)
@@ -228,7 +229,7 @@ public class JavaSourceCompiler {
             List<String> classpathEntries = new ArrayList<>();
 
             URI jarUri = URI.create("jar:" + new File(jarPath).toURI());
-            try (java.nio.file.FileSystem fs = FileSystems.newFileSystem(jarUri, Map.of())) {
+            try (java.nio.file.FileSystem fs = FileSystems.newFileSystem(jarUri, new java.util.HashMap<>())) {
 
                 Path classesInJar = fs.getPath("BOOT-INF/classes");
                 if (Files.exists(classesInJar)) {
@@ -259,7 +260,7 @@ public class JavaSourceCompiler {
             }
 
             // 写入缓存标记
-            Files.writeString(cacheMarker, jarLastModified + "\n" + jarSize);
+            Files.write(cacheMarker, (jarLastModified + "\n" + jarSize).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
             String result = String.join(File.pathSeparator, classpathEntries);
             log.info("fat jar classpath 提取完成: {} 个条目", classpathEntries.size());
@@ -287,7 +288,7 @@ public class JavaSourceCompiler {
         // 方法2: 通过 java.class.path 获取( fat jar 运行时包含 jar 路径)
         try {
             String classPath = System.getProperty("java.class.path");
-            if (classPath != null && !classPath.isBlank()) {
+            if (classPath != null && !classPath.trim().isEmpty()) {
                 for (String entry : classPath.split(File.pathSeparator)) {
                     if (entry.endsWith(".jar") && isFatJar(entry)) {
                         return entry;
@@ -301,7 +302,8 @@ public class JavaSourceCompiler {
         // 方法3: 通过 classloader URL 获取
         try {
             ClassLoader cl = JavaSourceCompiler.class.getClassLoader();
-            if (cl instanceof URLClassLoader urlCl) {
+            if (cl instanceof URLClassLoader) {
+                URLClassLoader urlCl = (URLClassLoader) cl;
                 for (URL url : urlCl.getURLs()) {
                     String path = parseJarPath(url);
                     if (path != null && isFatJar(path)) {
@@ -320,7 +322,7 @@ public class JavaSourceCompiler {
     private String parseJarPath(URL url) {
         try {
             String path = url.getPath();
-            path = java.net.URLDecoder.decode(path, StandardCharsets.UTF_8);
+            path = java.net.URLDecoder.decode(path, "UTF-8");
             if (path.startsWith("file:")) {
                 path = path.substring(5);
             }
@@ -349,7 +351,7 @@ public class JavaSourceCompiler {
     /** 递归复制目录 */
     private void copyDirectory(Path source, Path target) throws IOException {
         try (Stream<Path> stream = Files.walk(source)) {
-            for (Path entry : stream.toList()) {
+            for (Path entry : stream.collect(Collectors.toList())) {
                 Path dest = target.resolve(source.relativize(entry).toString());
                 if (Files.isDirectory(entry)) {
                     Files.createDirectories(dest);

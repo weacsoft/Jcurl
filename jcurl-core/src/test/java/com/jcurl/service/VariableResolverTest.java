@@ -1,13 +1,11 @@
 package com.jcurl.service;
 
-import com.jcurl.config.AppConfig;
+
 import com.jcurl.model.Collection;
 import com.jcurl.model.Environment;
 import com.jcurl.model.GlobalVariables;
 import com.jcurl.plugin.model.component.Variable;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 
 import java.util.List;
 import java.util.Map;
@@ -17,14 +15,10 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 变量系统测试 — 验证 4 级作用域优先级、动态函数、Secret 编解码、自动补全。
  */
-@SpringBootTest(classes = AppConfig.class)
 class VariableResolverTest {
 
-    @Autowired
-    private VariableResolver resolver;
-
-    @Autowired
-    private VariableFunctionProvider functionProvider;
+    private final VariableFunctionProvider functionProvider = new VariableFunctionProvider();
+    private final VariableResolver resolver = new VariableResolver(functionProvider);
 
     @Test
     void shouldResolveByPriorityLocalOverEnv() {

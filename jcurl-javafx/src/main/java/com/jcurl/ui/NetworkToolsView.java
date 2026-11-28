@@ -21,8 +21,6 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,8 +43,6 @@ import java.util.concurrent.ThreadFactory;
  *   <li>Telnet: 建立交互式 TCP 会话, 实时回显远端数据并支持发送</li>
  * </ul>
  */
-@Lazy
-@Component
 public class NetworkToolsView {
 
     private static final Logger log = LoggerFactory.getLogger(NetworkToolsView.class);

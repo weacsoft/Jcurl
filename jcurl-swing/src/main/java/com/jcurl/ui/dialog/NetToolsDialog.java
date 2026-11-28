@@ -6,6 +6,7 @@ import com.jcurl.plugin.net.TelnetClient;
 import net.miginfocom.swing.MigLayout;
 
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -16,7 +17,6 @@ import javax.swing.JTextArea;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
-import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.event.WindowAdapter;
@@ -24,6 +24,7 @@ import java.awt.event.WindowEvent;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +37,7 @@ import java.util.concurrent.Executors;
  *   <li>Telnet 会话: 与目标 TCP 端口建立交互式字符会话</li>
  * </ul>
  * <p>
+ * 每个标签页顶部为参数输入区, 其下为独占的输出区(占满剩余高度), 两者之间无空隙。
  * 底层实现复用 jcurl-plugin-api 的 {@code com.jcurl.plugin.net} 包 (纯 JDK, 不依赖网络栈)。
  * 所有网络操作在后台单线程执行, 结果回投 Swing 事件线程, 不阻塞界面。
  * 由 MainFrame 通过 new 创建, 模态显示。
@@ -50,7 +52,8 @@ public class NetToolsDialog extends JDialog {
 
     private final JTabbedPane tabbedPane = new JTabbedPane();
 
-    private final JTextArea outputArea = new JTextArea(14, 56);
+    /** 各标签页的输出区 (与 tabbedPane 的标签一一对应) */
+    private final List<JTextArea> tabOutputs = new ArrayList<>();
 
     private TelnetClient.Session telnetSession;
 
@@ -66,23 +69,18 @@ public class NetToolsDialog extends JDialog {
         super(parent, "网络工具", true);
         setResizable(true);
 
-        outputArea.setEditable(false);
-        outputArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
-        outputArea.setBackground(new Color(24, 26, 28));
-        outputArea.setForeground(new Color(220, 224, 228));
-        JScrollPane outputScroll = new JScrollPane(outputArea);
-        outputScroll.setBorder(new EmptyBorder(6, 6, 6, 6));
-
         tabbedPane.addTab("域名解析", createNslookupTab());
         tabbedPane.addTab("TCP 探测", createTcpPingTab());
         tabbedPane.addTab("Telnet 会话", createTelnetTab());
+        tabbedPane.addChangeListener(e -> {
+            // 输出按当前选中的标签路由 (append 在后台线程调用, 此处只记录索引)
+        });
 
-        JPanel root = new JPanel(new BorderLayout(8, 8));
-        root.setBorder(new EmptyBorder(10, 10, 10, 10));
-        root.add(tabbedPane, BorderLayout.CENTER);
-        root.add(outputScroll, BorderLayout.SOUTH);
+        // fill 使 JTabbedPane 占满整个对话框 (push 在本版本 MigLayout 下不会拉伸组件)
+        JPanel root = new JPanel(new MigLayout("insets 10", "[grow, fill]", "[grow, fill]"));
+        root.add(tabbedPane);
         setContentPane(root);
-        setSize(640, 520);
+        setSize(680, 540);
         setLocationRelativeTo(parent);
 
         addWindowListener(new WindowAdapter() {
@@ -97,7 +95,8 @@ public class NetToolsDialog extends JDialog {
     // ==================== 域名解析 ====================
 
     private JPanel createNslookupTab() {
-        final JTextField hostField = new JTextField(30);
+        final JTextField hostField = new JTextField(24);
+        hostField.getAccessibleContext().setAccessibleDescription("要解析的主机名或 IP 地址");
         final JButton runButton = new JButton("解析");
         runButton.addActionListener(e -> async(() -> {
             String host = hostField.getText() == null ? "" : hostField.getText().trim();
@@ -118,15 +117,18 @@ public class NetToolsDialog extends JDialog {
                 append("无法解析主机: " + ex.getMessage() + "\n");
             }
         }));
-        return buildTab("主机名", hostField, runButton);
+        return wrapTab(
+                panelRow(new JLabel("主机名:"), hostField),
+                panelRow(runButton));
     }
 
     // ==================== TCP 探测 ====================
 
     private JPanel createTcpPingTab() {
-        final JTextField hostField = new JTextField(18);
+        final JTextField hostField = new JTextField(24);
         final JTextField portField = new JTextField(8);
         portField.setText("443");
+        portField.getAccessibleContext().setAccessibleDescription("TCP 端口 (1-65535)");
         final JButton runButton = new JButton("探测");
         runButton.addActionListener(e -> async(() -> {
             String host = hostField.getText() == null ? "" : hostField.getText().trim();
@@ -145,32 +147,29 @@ public class NetToolsDialog extends JDialog {
             TcpPing.PingResult result = TcpPing.ping(host, port, 5000);
             append(result.toString() + "\n");
         }));
-        final JPanel panel = new JPanel(new MigLayout("insets 8", "[40][220][]", "center"));
-        panel.add(new JLabel("主机名:"), "");
-        panel.add(hostField, "");
-        panel.add(new JLabel(""), "");
-        panel.add(new JLabel("端口:"), "");
-        panel.add(portField, "");
-        panel.add(runButton, "");
-        return panel;
+        return wrapTab(
+                panelRow(new JLabel("主机名:"), hostField, new JLabel("端口:"), portField),
+                panelRow(runButton));
     }
 
     // ==================== Telnet 会话 ====================
 
     private JPanel createTelnetTab() {
-        final JTextField hostField = new JTextField(18);
+        final JTextField hostField = new JTextField(24);
         final JTextField portField = new JTextField(8);
         portField.setText("25");
+        portField.getAccessibleContext().setAccessibleDescription("TCP 端口 (1-65535)");
+        final JTextField commandField = new JTextField(24);
+        commandField.getAccessibleContext().setAccessibleDescription("要发送的命令 (输入 quit 结束会话)");
         final JButton connectButton = new JButton("连接");
         final JButton sendButton = new JButton("发送");
         final JButton closeButton = new JButton("断开");
-        final JTextField commandField = new JTextField(24);
         telnetHostField = hostField;
         telnetPortField = portField;
+        telnetCommandField = commandField;
         telnetConnectButton = connectButton;
         telnetSendButton = sendButton;
         telnetCloseButton = closeButton;
-        telnetCommandField = commandField;
         closeButton.setEnabled(false);
         sendButton.setEnabled(false);
         commandField.setEnabled(false);
@@ -233,18 +232,58 @@ public class NetToolsDialog extends JDialog {
 
         closeButton.addActionListener(e -> async(this::closeTelnet));
 
-        final JPanel panel = new JPanel(new MigLayout("insets 8", "[40][220][]", "center"));
-        panel.add(new JLabel("主机名:"), "");
-        panel.add(hostField, "");
-        panel.add(new JLabel(""), "");
-        panel.add(new JLabel("端口:"), "");
-        panel.add(portField, "");
-        panel.add(connectButton, "");
-        panel.add(new JLabel("命令:"), "");
-        panel.add(commandField, "");
-        panel.add(sendButton, "");
-        panel.add(closeButton, "");
-        return panel;
+        return wrapTab(
+                panelRow(new JLabel("主机名:"), hostField, new JLabel("端口:"), portField),
+                panelRow(commandField, connectButton, sendButton, closeButton));
+    }
+
+    // ==================== 布局辅助 ====================
+
+    /**
+     * 构造一个标签页: 顶部为若干参数行, 其下为独占的输出区。
+     * wrap 1 强制组件逐行换行 (本版本 MigLayout 下行规格里无 wrap 会被当作列规格);
+     * 末行 grow, fill 使输出区占满剩余垂直空间, 参数区与输出区之间无空隙。
+     */
+    private JPanel wrapTab(JPanel... rows) {
+        StringBuilder rowSpec = new StringBuilder();
+        for (int i = 0; i < rows.length; i++) {
+            rowSpec.append("[]");
+        }
+        rowSpec.append("[grow, fill]");
+        JPanel tab = new JPanel(new MigLayout("insets 0, gap 8, wrap 1", "[grow, fill]", rowSpec.toString()));
+        for (JPanel row : rows) {
+            tab.add(row);
+        }
+        JTextArea area = newOutputArea();
+        tabOutputs.add(area);
+        JScrollPane out = new JScrollPane(area);
+        out.setBorder(new EmptyBorder(4, 4, 4, 4));
+        tab.add(out);
+        return tab;
+    }
+
+    /** 一行水平排列的参数/按钮: 标签列 56px 定宽, 其余控件等宽增长 */
+    private JPanel panelRow(JComponent... comps) {
+        StringBuilder cols = new StringBuilder("[56][grow, fill]");
+        for (int i = 2; i < comps.length; i++) {
+            cols.append(i % 2 == 0 ? "[56]" : "[grow, fill]");
+        }
+        JPanel row = new JPanel(new MigLayout("insets 0, gap 6", cols.toString(), "center"));
+        for (JComponent c : comps) {
+            row.add(c);
+        }
+        return row;
+    }
+
+    private JTextArea newOutputArea() {
+        JTextArea area = new JTextArea();
+        area.setEditable(false);
+        area.setLineWrap(false);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        area.setBackground(new Color(24, 26, 28));
+        area.setForeground(new Color(220, 224, 228));
+        area.setCaretColor(new Color(220, 224, 228));
+        return area;
     }
 
     /**
@@ -258,8 +297,12 @@ public class NetToolsDialog extends JDialog {
                 while (session.isOpen() && isShowing()) {
                     StringBuilder buf = new StringBuilder();
                     int ch;
-                    while ((ch = reader.read()) != -1) {
-                        buf.append((char) ch);
+                    try {
+                        while ((ch = reader.read()) != -1) {
+                            buf.append((char) ch);
+                        }
+                    } catch (java.net.SocketTimeoutException timeout) {
+                        // SO 超时: 本窗口内无数据, 继续轮询
                     }
                     if (buf.length() > 0) {
                         append(buf.toString());
@@ -318,15 +361,17 @@ public class NetToolsDialog extends JDialog {
     }
 
     private void doAppend(String text) {
-        outputArea.append(text);
-        outputArea.setCaretPosition(outputArea.getDocument().getLength());
-    }
-
-    private JPanel buildTab(String label, JTextField field, JButton button) {
-        final JPanel panel = new JPanel(new MigLayout("insets 8", "[40][grow][]", "center"));
-        panel.add(new JLabel(label + ":"), "");
-        panel.add(field, "");
-        panel.add(button, "");
-        return panel;
+        int idx;
+        try {
+            idx = tabbedPane.getSelectedIndex();
+        } catch (Exception e) {
+            return;
+        }
+        if (idx < 0 || idx >= tabOutputs.size()) {
+            return;
+        }
+        JTextArea area = tabOutputs.get(idx);
+        area.append(text);
+        area.setCaretPosition(area.getDocument().getLength());
     }
 }

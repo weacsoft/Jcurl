@@ -19,8 +19,6 @@ import javafx.stage.FileChooser;
 import javafx.util.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -43,8 +41,6 @@ import java.util.List;
  * └────────────────────────────────────────┘
  * </pre>
  */
-@Lazy
-@Component
 public class PerformanceTestView {
 
     private static final Logger log = LoggerFactory.getLogger(PerformanceTestView.class);

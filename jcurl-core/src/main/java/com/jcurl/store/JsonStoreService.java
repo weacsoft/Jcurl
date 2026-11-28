@@ -2,10 +2,8 @@ package com.jcurl.store;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jcurl.config.AppProperties;
-import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -26,7 +24,6 @@ import java.util.stream.Stream;
  *   <li>文件列举与删除</li>
  * </ul>
  */
-@Service
 public class JsonStoreService {
 
     private static final Logger log = LoggerFactory.getLogger(JsonStoreService.class);
@@ -52,7 +49,6 @@ public class JsonStoreService {
      * 读取 {@code jcurl.data-dir} 配置(默认 {@code .api-client/}),
      * 创建根目录与所有子目录。
      */
-    @PostConstruct
     public void init() {
         baseDir = resolveDataDir();
 
@@ -79,18 +75,18 @@ public class JsonStoreService {
      */
     private Path resolveDataDir() {
         String sysProp = System.getProperty("jcurl.data-dir");
-        if (sysProp != null && !sysProp.isBlank()) {
-            return Path.of(sysProp);
+        if (sysProp != null && !sysProp.trim().isEmpty()) {
+            return java.nio.file.Paths.get(sysProp);
         }
         String envVar = System.getenv("JCURL_DATA_DIR");
-        if (envVar != null && !envVar.isBlank()) {
-            return Path.of(envVar);
+        if (envVar != null && !envVar.trim().isEmpty()) {
+            return java.nio.file.Paths.get(envVar);
         }
         String configured = properties.getDataDir();
-        if (configured != null && !configured.isBlank()) {
-            return Path.of(configured);
+        if (configured != null && !configured.trim().isEmpty()) {
+            return java.nio.file.Paths.get(configured);
         }
-        return Path.of(System.getProperty("user.dir"), ".api-client");
+        return java.nio.file.Paths.get(System.getProperty("user.dir"), ".api-client");
     }
 
     /** 获取数据根目录 */
@@ -148,7 +144,7 @@ public class JsonStoreService {
     public List<Path> listFiles(String dirRelativePath) {
         Path dir = baseDir.resolve(dirRelativePath);
         if (!Files.isDirectory(dir)) {
-            return List.of();
+            return java.util.Collections.emptyList();
         }
         List<Path> result = new ArrayList<>();
         try (Stream<Path> stream = Files.list(dir)) {

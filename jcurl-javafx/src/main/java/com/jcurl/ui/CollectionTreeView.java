@@ -17,8 +17,6 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.util.*;
 
@@ -34,8 +32,6 @@ import java.util.*;
  *   <li>刷新后自动恢复展开与选中状态</li>
  * </ul>
  */
-@Lazy
-@Component
 public class CollectionTreeView {
 
     private static final Logger log = LoggerFactory.getLogger(CollectionTreeView.class);

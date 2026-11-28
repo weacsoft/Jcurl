@@ -1,6 +1,9 @@
 package com.jcurl.service;
+import com.jcurl.config.AppContext;
+import com.jcurl.config.AppProperties;
+import com.jcurl.store.JsonStoreService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
-import com.jcurl.config.AppConfig;
 import com.jcurl.model.HistoryRecord;
 import com.jcurl.plugin.model.dto.RequestConfig;
 import com.jcurl.plugin.model.dto.ResponseData;
@@ -11,10 +14,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -25,24 +24,23 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * HistoryService 集成测试 — 验证历史记录的增删查搜与裁剪逻辑。
  */
-@SpringBootTest(classes = AppConfig.class)
 class HistoryServiceTest {
 
     @TempDir
-    static Path tempDir;
+    Path tempDir;
 
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        // 使用较小的 historyLimit 方便测试裁剪
-        registry.add("jcurl.data-dir", () -> tempDir.toString());
-        registry.add("jcurl.history-limit", () -> "5");
-    }
-
-    @Autowired
     private HistoryService historyService;
 
     @BeforeEach
-    void clearBefore() {
+    void setUp() {
+        AppProperties props = new AppProperties();
+        props.setDataDir(tempDir.toString());
+        // 使用较小的 historyLimit 方便测试裁剪
+        props.setHistoryLimit(5);
+        ObjectMapper mapper = AppContext.buildMapper();
+        JsonStoreService store = new JsonStoreService(mapper, props);
+        store.init();
+        historyService = new HistoryService(store, props);
         historyService.clearHistory();
     }
 

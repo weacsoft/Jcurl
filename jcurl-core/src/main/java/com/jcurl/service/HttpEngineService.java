@@ -10,12 +10,8 @@ import com.jcurl.plugin.model.dto.ResponseData;
 import com.jcurl.plugin.model.dto.TimingMetrics;
 import com.jcurl.plugin.PluginService;
 import com.jcurl.plugin.extension.RequestExecutorExtension;
-import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Service;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.Dns;
@@ -38,8 +34,10 @@ import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyManagementException;
@@ -69,7 +67,6 @@ import java.util.zip.InflaterInputStream;
  *   <li>请求取消(通过 executionId 管理 Call 引用)</li>
  * </ul>
  */
-@Service
 public class HttpEngineService {
 
     private static final Logger log = LoggerFactory.getLogger(HttpEngineService.class);
@@ -79,20 +76,24 @@ public class HttpEngineService {
     /** 进行中的请求 Call 映射,key=executionId,供取消使用 */
     private final Map<String, Call> activeCalls = new ConcurrentHashMap<>();
 
-    /** 插件服务(@Lazy 避免循环依赖) */
-    @Autowired
-    @Lazy
-    private PluginService pluginService;
+    /** 插件服务(由 AppContext 构造器注入;插件服务 → 本类 为单向依赖,无需 @Lazy) */
+    private final PluginService pluginService;
 
     /** 默认请求头提供者 (自动头合并) */
-    @Autowired
-    private DefaultHeaderProvider defaultHeaderProvider;
+    private final DefaultHeaderProvider defaultHeaderProvider;
 
     /** Cookie 管理服务 (按集合隔离的自动 Cookie) */
-    @Autowired
-    private CookieService cookieService;
+    private final CookieService cookieService;
 
-    @PostConstruct
+    public HttpEngineService(PluginService pluginService,
+                             DefaultHeaderProvider defaultHeaderProvider,
+                             CookieService cookieService) {
+        this.pluginService = pluginService;
+        this.defaultHeaderProvider = defaultHeaderProvider;
+        this.cookieService = cookieService;
+    }
+
+    /** 由 AppContext 在装配完成后显式调用(原 @PostConstruct)。 */
     public void init() {
         client = buildHttpClient(null, false);
     }
@@ -282,7 +283,7 @@ public class HttpEngineService {
         // form-data / x-www-form-urlencoded 的 Content-Type 由 OkHttp 自动带 boundary, 跳过避免冲突
         boolean skipContentType = "form-data".equals(bodyType) || "x-www-form-urlencoded".equals(bodyType);
         for (Header header : merged) {
-            if (header.getKey() == null || header.getKey().isBlank()) {
+            if (header.getKey() == null || header.getKey().trim().isEmpty()) {
                 continue;
             }
             if (skipContentType && "content-type".equalsIgnoreCase(header.getKey())) {
@@ -333,7 +334,7 @@ public class HttpEngineService {
         }
 
         boolean tableHasEntries = params != null && params.stream()
-                .anyMatch(p -> p != null && p.isEnabled() && p.getKey() != null && !p.getKey().isBlank());
+                .anyMatch(p -> p != null && p.isEnabled() && p.getKey() != null && !p.getKey().trim().isEmpty());
         if (!tableHasEntries) {
             // 表为空: URL 自带 query 原样保留 (CLI 场景)
             return parsed;
@@ -341,7 +342,7 @@ public class HttpEngineService {
 
         HttpUrl.Builder urlBuilder = parsed.newBuilder().query(null);
         for (QueryParam param : params) {
-            if (param != null && param.isEnabled() && param.getKey() != null && !param.getKey().isBlank()) {
+            if (param != null && param.isEnabled() && param.getKey() != null && !param.getKey().trim().isEmpty()) {
                 urlBuilder.addQueryParameter(param.getKey(),
                         param.getValue() != null ? param.getValue() : "");
             }
@@ -412,12 +413,12 @@ public class HttpEngineService {
     private RequestBody buildMultipartBody(com.jcurl.plugin.model.component.RequestBody bodyConfig) {
         MultipartBody.Builder builder = new MultipartBody.Builder().setType(MultipartBody.FORM);
         for (FormItem item : bodyConfig.getFormItems()) {
-            if (!item.isEnabled() || item.getKey() == null || item.getKey().isBlank()) {
+            if (!item.isEnabled() || item.getKey() == null || item.getKey().trim().isEmpty()) {
                 continue;
             }
             if ("file".equals(item.getType())) {
                 // 文件 MIME: 优先使用 FormItem.mimeType,缺省 application/octet-stream
-                MediaType fileMt = item.getMimeType() != null && !item.getMimeType().isBlank()
+                MediaType fileMt = item.getMimeType() != null && !item.getMimeType().trim().isEmpty()
                         ? MediaType.parse(item.getMimeType())
                         : MediaType.parse("application/octet-stream");
                 // 优先使用 Base64 文件内容,其次使用文件路径
@@ -444,7 +445,7 @@ public class HttpEngineService {
     private RequestBody buildFormBody(com.jcurl.plugin.model.component.RequestBody bodyConfig) {
         FormBody.Builder builder = new FormBody.Builder();
         for (FormItem item : bodyConfig.getFormItems()) {
-            if (item.isEnabled() && item.getKey() != null && !item.getKey().isBlank()) {
+            if (item.isEnabled() && item.getKey() != null && !item.getKey().trim().isEmpty()) {
                 builder.add(item.getKey(), item.getValue() != null ? item.getValue() : "");
             }
         }
@@ -491,12 +492,12 @@ public class HttpEngineService {
                 builder.header("Authorization", "Basic " + encoded);
                 break;
             case "bearer":
-                if (auth.getToken() != null && !auth.getToken().isBlank()) {
+                if (auth.getToken() != null && !auth.getToken().trim().isEmpty()) {
                     builder.header("Authorization", "Bearer " + auth.getToken());
                 }
                 break;
             case "apikey":
-                if (auth.getKey() != null && !auth.getKey().isBlank()) {
+                if (auth.getKey() != null && !auth.getKey().trim().isEmpty()) {
                     if ("query".equals(auth.getAddTo())) {
                         HttpUrl newUrl = httpUrl.newBuilder()
                                 .addQueryParameter(auth.getKey(), auth.getValue() != null ? auth.getValue() : "")
@@ -580,24 +581,35 @@ public class HttpEngineService {
      * 由于默认请求头带上了 Accept-Encoding: gzip, deflate, OkHttp 不再自动解压, 需手动处理。
      */
     private byte[] decompressIfNeeded(byte[] bytes, String contentEncoding) {
-        if (bytes == null || bytes.length == 0 || contentEncoding == null || contentEncoding.isBlank()) {
+        if (bytes == null || bytes.length == 0 || contentEncoding == null || contentEncoding.trim().isEmpty()) {
             return bytes;
         }
         String enc = contentEncoding.trim().toLowerCase();
         try {
             if (enc.contains("gzip")) {
                 try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(bytes))) {
-                    return gis.readAllBytes();
+                    return readAllBytes(gis);
                 }
             } else if (enc.contains("deflate")) {
                 try (InflaterInputStream iis = new InflaterInputStream(new ByteArrayInputStream(bytes))) {
-                    return iis.readAllBytes();
+                    return readAllBytes(iis);
                 }
             }
         } catch (IOException e) {
             log.warn("解压响应体失败 ({}): {}", enc, e.getMessage());
         }
         return bytes;
+    }
+
+    /** 读取输入流的全部字节(Java 8 兼容版,等价于 Java 11 的 {@code InputStream#readAllBytes()})。 */
+    private static byte[] readAllBytes(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
     }
 
     /** 构建错误响应 */
@@ -663,7 +675,7 @@ public class HttpEngineService {
      * @return 自定义 Dns 实现,或 null(不启用)
      */
     static Dns dnsFor(String resolve) {
-        if (resolve == null || resolve.isBlank()) {
+        if (resolve == null || resolve.trim().isEmpty()) {
             return null;
         }
         // 从右往左切两个 ':' 得到 host / port / address (支持 IPv6 address)
@@ -690,7 +702,7 @@ public class HttpEngineService {
         Dns system = Dns.SYSTEM;
         return (hostname) -> {
             if (hostname.equalsIgnoreCase(host)) {
-                return java.util.List.of(pinned);
+                return java.util.Arrays.asList(pinned);
             }
             return system.lookup(hostname);
         };

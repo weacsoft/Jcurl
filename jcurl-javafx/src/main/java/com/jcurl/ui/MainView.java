@@ -24,8 +24,6 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -56,8 +54,6 @@ import java.util.List;
  *   <li>使用独立 CookieManagerDialog / PluginManagerDialog 替代内联弹窗</li>
  * </ul>
  */
-@Lazy
-@Component
 public class MainView {
 
     private static final Logger log = LoggerFactory.getLogger(MainView.class);

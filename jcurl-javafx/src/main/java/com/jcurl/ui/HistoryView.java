@@ -16,8 +16,6 @@ import javafx.scene.text.Text;
 import javafx.scene.text.TextFlow;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -37,14 +35,12 @@ import java.util.function.Consumer;
  *   <li>{@link #refresh()} 从 {@link HistoryService} 加载数据并刷新列表</li>
  * </ul>
  * <p>
- * 使用 @Lazy 注解:Spring 容器启动时不立即实例化(此时 JavaFX Toolkit 未初始化),
- * 仅在主界面构建时按需创建。数据来源 {@link HistoryService},存储于 history.json。
+ * 由 JavaFxAppContext 在 JavaFX Toolkit 初始化后按需实例化(启动早期不构造)。
+ * 数据来源 {@link HistoryService},存储于 history.json。
  *
  * @see HistoryService
  * @see HistoryRecord
  */
-@Lazy
-@Component
 public class HistoryView {
 
     private static final Logger log = LoggerFactory.getLogger(HistoryView.class);

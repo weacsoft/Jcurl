@@ -18,8 +18,6 @@ import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -57,8 +55,6 @@ import java.util.Optional;
  * <p>
  * 通过 {@link EnvironmentService} 管理环境与全局变量的持久化。
  */
-@Lazy
-@Component
 public class EnvironmentView {
 
     private static final Logger log = LoggerFactory.getLogger(EnvironmentView.class);

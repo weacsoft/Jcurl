@@ -7,7 +7,6 @@ import com.jcurl.model.RequestNode;
 import com.jcurl.store.JsonStoreService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -28,7 +27,6 @@ import java.util.UUID;
  * <p>
  * 文件存储路径: {@code .api-client/collections/{collectionId}.json}
  */
-@Service
 public class CollectionService {
 
     private static final Logger log = LoggerFactory.getLogger(CollectionService.class);

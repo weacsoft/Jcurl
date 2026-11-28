@@ -1,55 +1,44 @@
 package com.jcurl;
 
-import com.jcurl.config.AppConfig;
+import com.jcurl.javafx.JavaFxAppContext;
 import com.jcurl.ui.MainView;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
-import org.springframework.boot.WebApplicationType;
-import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.context.ConfigurableApplicationContext;
 
 /**
- * Jcurl 启动类 — 同时承担 SpringBoot 容器引导与 JavaFX Application 两个职责。
+ * Jcurl 启动类 — 承担 JavaFX Application 职责。
  * <p>
  * 启动流程:
  * <ol>
- *   <li>main() 在主线程启动 SpringBoot 容器(非 Web 模式)</li>
- *   <li>launch() 启动 JavaFX,阻塞直到窗口关闭</li>
- *   <li>start() 从 Spring 容器获取 MainView,显示主窗口</li>
- *   <li>stop() 窗口关闭时优雅关闭 SpringBoot 容器</li>
+ *   <li>main() 启动 JavaFX(阻塞直到窗口关闭)</li>
+ *   <li>start() 在 JavaFX 线程装配后端(AppContext)与 UI 组件(JavaFxAppContext),显示主窗口</li>
+ *   <li>stop() 窗口关闭时释放视图资源(WebView 引擎 / 网络工具会话)</li>
  * </ol>
+ * 后端装配已从 Spring 容器切换为核心模块的手动装配容器 {@code com.jcurl.config.AppContext}
+ * (2026-11 去 Spring 化),启动时后台预热 OkHttp / Jackson 类加载。
  */
 public class JcurlApplication extends Application {
 
-    /** Spring 容器,在 main() 中创建,供 JavaFX 端获取 Bean */
-    private static ConfigurableApplicationContext springContext;
-
-    /** 主视图,在 start() 中获取,供 stop() 释放视图资源 */
-    private MainView mainView;
+    /** UI 装配上下文,在 start() 中创建,供 stop() 释放视图资源。 */
+    private JavaFxAppContext ui;
 
     public static void main(String[] args) {
-        // 1. 启动 SpringBoot 容器(非 Web 模式, 非 headless 以支持 JavaFX GUI)
-        springContext = new SpringApplicationBuilder(AppConfig.class)
-                .web(WebApplicationType.NONE)
-                .headless(false)
-                .run(args);
-
-        // 2. 启动 JavaFX(阻塞, 直到所有窗口关闭)
         launch(args);
-    }
-
-    /** 供非 Application 类获取 Spring 容器 */
-    public static ConfigurableApplicationContext getSpringContext() {
-        return springContext;
     }
 
     @Override
     public void start(Stage stage) throws Exception {
-        // 3. 从 Spring 容器获取主视图(已注入所需 Service)
-        mainView = springContext.getBean(MainView.class);
+        // 1. 后台预热后端类加载(OkHttp / Jackson),与 UI 构造并行,不阻塞窗口显示
+        com.jcurl.config.AppContext.prewarmJackson();
+
+        // 2. 在 JavaFX 线程装配后端单例与全部 UI 组件(组件构造需要 JavaFX Toolkit 已初始化)
+        ui = JavaFxAppContext.create();
+        MainView mainView = ui.mainView;
+        ui.core.prewarmEngine();
+
         BorderPane root = mainView.getRoot();
 
         Scene scene = new Scene(root, 1280, 820);
@@ -76,12 +65,9 @@ public class JcurlApplication extends Application {
 
     @Override
     public void stop() {
-        // 4. 窗口关闭时释放视图资源(WebView 引擎 / 网络工具会话)并优雅关闭 SpringBoot 容器
-        if (mainView != null) {
-            mainView.dispose();
-        }
-        if (springContext != null) {
-            springContext.close();
+        // 窗口关闭时释放视图资源(WebView 引擎 / 网络工具会话)
+        if (ui != null && ui.mainView != null) {
+            ui.mainView.dispose();
         }
     }
 }

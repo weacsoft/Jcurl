@@ -1,6 +1,7 @@
 package com.jcurl.service;
+import com.jcurl.config.AppContext;
+import org.junit.jupiter.api.io.TempDir;
 
-import com.jcurl.config.AppConfig;
 import com.jcurl.plugin.model.component.AuthConfig;
 import com.jcurl.plugin.model.component.FormItem;
 import com.jcurl.plugin.model.component.QueryParam;
@@ -13,8 +14,6 @@ import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -27,16 +26,18 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * HttpEngineService 测试 — 用 MockWebServer 验证各方法/Body类型/认证/性能指标。
  */
-@SpringBootTest(classes = AppConfig.class)
 class HttpEngineServiceTest {
 
-    @Autowired
+    @TempDir
+    Path tempDir;
+
     private HttpEngineService httpEngine;
 
     private MockWebServer server;
 
     @BeforeEach
     void setUp() throws IOException {
+        httpEngine = AppContext.create(tempDir).getHttpEngineService();
         server = new MockWebServer();
         server.start();
     }

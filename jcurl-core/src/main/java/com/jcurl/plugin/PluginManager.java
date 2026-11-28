@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.net.URLClassLoader;
+import java.util.stream.Collectors;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -95,7 +96,7 @@ public class PluginManager {
                         return name.endsWith(".java") || name.endsWith(".jar");
                     })
                     .sorted()
-                    .toList();
+                    .collect(Collectors.toList());
             for (Path file : allFiles) {
                 String fileName = file.getFileName().toString();
                 try {
@@ -139,7 +140,7 @@ public class PluginManager {
      */
     public void loadPlugin(Path sourceFile) throws Exception {
         String pluginId = pluginIdFromFile(sourceFile);
-        String sourceCode = Files.readString(sourceFile);
+        String sourceCode = new String(Files.readAllBytes(sourceFile));
         String cleanedCode = stripComments(sourceCode);
 
         // 编译
@@ -299,7 +300,8 @@ public class PluginManager {
         registry.unregister(pluginId);
         pluginInstances.remove(pluginId);
         ClassLoader cl = pluginClassLoaders.remove(pluginId);
-        if (cl instanceof URLClassLoader urlCl) {
+        if (cl instanceof URLClassLoader) {
+            URLClassLoader urlCl = (URLClassLoader) cl;
             try {
                 urlCl.close();
             } catch (Exception e) {
@@ -321,7 +323,7 @@ public class PluginManager {
             throw new IllegalArgumentException("插件不存在: " + pluginId);
         }
         unloadPlugin(pluginId);
-        Path sourceFile = Path.of(plugin.getSourceFile());
+        Path sourceFile = java.nio.file.Paths.get(plugin.getSourceFile());
         if (plugin.getSourceFile().endsWith(".jar")) {
             loadJarPlugin(sourceFile);
         } else {
@@ -361,8 +363,8 @@ public class PluginManager {
         List<Object> instances = pluginInstances.get(pluginId);
         if (instances != null) {
             for (Object instance : instances) {
-                if (instance instanceof ExtensionPoint ep) {
-                    registry.register(pluginId, ep);
+                if (instance instanceof ExtensionPoint) {
+                    registry.register(pluginId, (ExtensionPoint) instance);
                 }
             }
         }

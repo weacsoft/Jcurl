@@ -9,7 +9,6 @@ import com.jcurl.plugin.model.component.RequestBody;
 import com.jcurl.plugin.model.dto.RequestConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,7 +26,6 @@ import java.util.Map;
  *   <li><b>Params / Body</b>: 直接从请求节点复制,不涉及集合级合并</li>
  * </ul>
  */
-@Service
 public class InheritanceMerger {
 
     private static final Logger log = LoggerFactory.getLogger(InheritanceMerger.class);
@@ -100,7 +98,7 @@ public class InheritanceMerger {
      * @return 合并后的完整 URL
      */
     String mergeUrl(String requestUrl, String baseUrl) {
-        if (requestUrl == null || requestUrl.isBlank()) {
+        if (requestUrl == null || requestUrl.trim().isEmpty()) {
             return baseUrl != null ? baseUrl : "";
         }
 
@@ -110,7 +108,7 @@ public class InheritanceMerger {
         }
 
         // baseUrl 为空,直接使用请求 URL
-        if (baseUrl == null || baseUrl.isBlank()) {
+        if (baseUrl == null || baseUrl.trim().isEmpty()) {
             return requestUrl;
         }
 
@@ -148,7 +146,7 @@ public class InheritanceMerger {
         // 先放入集合级
         if (collectionHeaders != null) {
             for (Header h : collectionHeaders) {
-                if (h.getKey() != null && !h.getKey().isBlank()) {
+                if (h.getKey() != null && !h.getKey().trim().isEmpty()) {
                     merged.put(h.getKey().toLowerCase(), copyHeader(h));
                 }
             }
@@ -157,7 +155,7 @@ public class InheritanceMerger {
         // 请求级覆盖同名 key
         if (requestHeaders != null) {
             for (Header h : requestHeaders) {
-                if (h.getKey() != null && !h.getKey().isBlank()) {
+                if (h.getKey() != null && !h.getKey().trim().isEmpty()) {
                     merged.put(h.getKey().toLowerCase(), copyHeader(h));
                 }
             }

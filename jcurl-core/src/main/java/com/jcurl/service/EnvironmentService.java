@@ -7,7 +7,6 @@ import com.jcurl.plugin.model.component.Variable;
 import com.jcurl.store.JsonStoreService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -25,7 +24,6 @@ import java.util.UUID;
  *   <li>设置: {@code .api-client/settings.json}</li>
  * </ul>
  */
-@Service
 public class EnvironmentService {
 
     private static final Logger log = LoggerFactory.getLogger(EnvironmentService.class);
@@ -125,7 +123,7 @@ public class EnvironmentService {
     public Environment getActiveEnvironment() {
         Settings settings = loadSettings();
         String activeId = settings.getActiveEnvironmentId();
-        if (activeId == null || activeId.isBlank()) {
+        if (activeId == null || activeId.trim().isEmpty()) {
             return null;
         }
         return loadEnvironment(activeId);

@@ -24,7 +24,7 @@ public class VariableScope {
 
     public VariableScope(Map<String, String> local, Environment activeEnvironment,
                          Collection collection, GlobalVariables globals) {
-        this.local = local != null ? local : Map.of();
+        this.local = local != null ? local : new java.util.HashMap<>();
         this.activeEnvironment = activeEnvironment;
         this.collection = collection;
         this.globals = globals;

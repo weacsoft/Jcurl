@@ -1,6 +1,10 @@
 package com.jcurl.service;
+import com.jcurl.config.AppContext;
+import com.jcurl.config.AppProperties;
+import com.jcurl.store.JsonStoreService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 
-import com.jcurl.config.AppConfig;
 import com.jcurl.model.Collection;
 import com.jcurl.model.CollectionItem;
 import com.jcurl.model.FolderNode;
@@ -10,10 +14,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -25,19 +25,22 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>
  * 使用 @TempDir 隔离测试数据目录,避免污染用户数据。
  */
-@SpringBootTest(classes = AppConfig.class)
 class CollectionServiceTest {
 
     @TempDir
-    static Path tempDir;
+    Path tempDir;
 
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("jcurl.data-dir", () -> tempDir.toString());
-    }
-
-    @Autowired
     private CollectionService collectionService;
+
+    @BeforeEach
+    void setUp() {
+        AppProperties props = new AppProperties();
+        props.setDataDir(tempDir.toString());
+        ObjectMapper mapper = AppContext.buildMapper();
+        JsonStoreService store = new JsonStoreService(mapper, props);
+        store.init();
+        collectionService = new CollectionService(store);
+    }
 
     /** 记录本测试创建的集合 ID,用于测试后清理 */
     private java.util.List<String> createdCollectionIds = new java.util.ArrayList<>();

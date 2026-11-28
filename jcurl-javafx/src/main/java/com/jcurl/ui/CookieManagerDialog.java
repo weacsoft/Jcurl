@@ -15,8 +15,6 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -44,8 +42,6 @@ import java.util.Optional;
  * 暗色主题样式: 根容器使用 CSS class {@code cookie-dialog}, 表格使用 {@code env-table},
  * 按钮使用 {@code toolbar-button}。
  */
-@Lazy
-@Component
 public class CookieManagerDialog {
 
     private static final Logger log = LoggerFactory.getLogger(CookieManagerDialog.class);

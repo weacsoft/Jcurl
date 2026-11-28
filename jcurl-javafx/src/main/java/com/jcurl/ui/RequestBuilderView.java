@@ -34,8 +34,6 @@ import javafx.stage.FileChooser;
 import javafx.stage.Popup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.io.File;
 import java.io.IOException;
@@ -73,8 +71,6 @@ import java.util.function.Consumer;
  * 实现 {@link RequestSelectionListener}:集合树选中请求时自动加载配置到 UI。
  * 发送请求后通过 {@link ResponseListener} 通知响应展示区域。
  */
-@Lazy
-@Component
 public class RequestBuilderView implements RequestSelectionListener {
 
     private static final Logger log = LoggerFactory.getLogger(RequestBuilderView.class);

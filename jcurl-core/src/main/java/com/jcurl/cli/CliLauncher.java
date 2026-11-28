@@ -1,6 +1,6 @@
 package com.jcurl.cli;
 
-import com.jcurl.config.AppConfig;
+import com.jcurl.config.AppContext;
 import com.jcurl.plugin.model.component.Header;
 import com.jcurl.plugin.model.dto.RequestConfig;
 import com.jcurl.plugin.model.dto.ResponseData;
@@ -11,9 +11,6 @@ import com.jcurl.plugin.net.TelnetClient;
 import com.jcurl.service.HttpEngineService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.WebApplicationType;
-import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.context.ConfigurableApplicationContext;
 
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -23,13 +20,14 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Base64;
 import java.util.List;
 
 /**
  * Jcurl CLI 入口点 — curl 兼容的命令行 HTTP 客户端。
  * <p>
- * 使用 {@link CurlArgParser} 解析命令行参数,通过 Spring 引导 {@link HttpEngineService} 执行请求,
+ * 使用 {@link CurlArgParser} 解析命令行参数,通过 {@link AppContext} 装配 {@link HttpEngineService} 执行请求,
  * 并按 curl 兼容的方式输出结果。
  * <p>
  * 退出码:
@@ -53,8 +51,13 @@ public class CliLauncher {
      */
     public static void main(String[] args) {
         // 设置 stdout/stderr 为 UTF-8 编码 (Windows 兼容)
-        System.setOut(new PrintStream(System.out, true, StandardCharsets.UTF_8));
-        System.setErr(new PrintStream(System.err, true, StandardCharsets.UTF_8));
+        // UTF-8 在所有 JDK 中均受支持,该检查异常实际不会触发,仅用于满足编译期签名
+        try {
+            System.setOut(new PrintStream(System.out, true, "UTF-8"));
+            System.setErr(new PrintStream(System.err, true, "UTF-8"));
+        } catch (java.io.UnsupportedEncodingException ignored) {
+            // 保持系统默认
+        }
 
         // 空参数快速检查
         if (args == null || args.length == 0) {
@@ -79,7 +82,7 @@ public class CliLauncher {
             System.exit(0);
         }
 
-        // 网络工具子命令: 不引导 Spring, 直接使用纯 JDK 工具
+        // 网络工具子命令: 不装配 HTTP 引擎, 直接使用纯 JDK 工具
         // 用法: jcurl nslookup <host> / jcurl ping|tcping <host> <port> [timeoutSec] / jcurl telnet <host> <port> [timeoutSec]
         if (args.length >= 1) {
             String sub = args[0];
@@ -99,16 +102,10 @@ public class CliLauncher {
             System.exit(2);
         }
 
-        // 引导 Spring 上下文并执行请求
-        ConfigurableApplicationContext ctx = null;
+        // 手动装配依赖并执行请求
+        AppContext ctx = AppContext.create();
         try {
-            ctx = new SpringApplicationBuilder(AppConfig.class)
-                    .web(WebApplicationType.NONE)
-                    .headless(true)
-                    .logStartupInfo(false)
-                    .run();
-
-            HttpEngineService engine = ctx.getBean(HttpEngineService.class);
+            HttpEngineService engine = ctx.getHttpEngineService();
             RequestConfig config = parseResult.getConfig();
 
             // 将命令行选项应用到请求配置(超时/重定向/SSL/自定义 DNS)
@@ -145,10 +142,6 @@ public class CliLauncher {
                 System.err.println("启动失败: " + e.getMessage());
             }
             System.exit(1);
-        } finally {
-            if (ctx != null) {
-                ctx.close();
-            }
         }
     }
 
@@ -163,7 +156,7 @@ public class CliLauncher {
     }
 
     /**
-     * 执行网络工具子命令(不依赖 Spring 与 OkHttp)。
+     * 执行网络工具子命令(不依赖 OkHttp)。
      *
      * @return 进程退出码: 0 成功, 1 失败, 2 参数错误
      */
@@ -331,7 +324,7 @@ public class CliLauncher {
         boolean closeAfter;
         if (options.getOutput() != null) {
             try {
-                out = Files.newOutputStream(Path.of(options.getOutput()));
+                out = Files.newOutputStream(Paths.get(options.getOutput()));
                 closeAfter = true;
             } catch (IOException e) {
                 log.error("无法打开输出文件: {}", options.getOutput(), e);
@@ -493,26 +486,35 @@ public class CliLauncher {
     private static String resolveWriteOutVar(String var, ResponseData response,
                                              RequestConfig config) {
         TimingMetrics timing = response.getTiming();
-        return switch (var) {
-            case "http_code" -> String.valueOf(response.getStatusCode());
-            case "http_version" -> formatProtocol(response.getProtocol());
-            case "content_type" -> response.getContentType() != null ? response.getContentType() : "";
-            case "size_download" -> String.valueOf(response.getSize());
-            case "time_total" -> String.format("%.3f", timing.getTotalMs() / 1000.0);
-            case "time_connect" -> String.format("%.3f", timing.getTcpMs() / 1000.0);
-            case "time_starttransfer" -> String.format("%.3f", timing.getTtfbMs() / 1000.0);
-            case "url_effective" -> response.getFinalUrl() != null && !response.getFinalUrl().isBlank()
-                    ? response.getFinalUrl()
-                    : (config.getUrl() != null ? config.getUrl() : "");
-            case "response_header" -> {
+        switch (var) {
+            case "http_code":
+                return String.valueOf(response.getStatusCode());
+            case "http_version":
+                return formatProtocol(response.getProtocol());
+            case "content_type":
+                return response.getContentType() != null ? response.getContentType() : "";
+            case "size_download":
+                return String.valueOf(response.getSize());
+            case "time_total":
+                return String.format("%.3f", timing.getTotalMs() / 1000.0);
+            case "time_connect":
+                return String.format("%.3f", timing.getTcpMs() / 1000.0);
+            case "time_starttransfer":
+                return String.format("%.3f", timing.getTtfbMs() / 1000.0);
+            case "url_effective":
+                return response.getFinalUrl() != null && !response.getFinalUrl().trim().isEmpty()
+                        ? response.getFinalUrl()
+                        : (config.getUrl() != null ? config.getUrl() : "");
+            case "response_header": {
                 StringBuilder sb = new StringBuilder();
                 for (Header h : response.getHeaders()) {
                     sb.append(h.getKey()).append(": ").append(h.getValue()).append("\n");
                 }
-                yield sb.toString();
+                return sb.toString();
             }
-            default -> "%{" + var + "}";
-        };
+            default:
+                return "%{" + var + "}";
+        }
     }
 
     // ==================== 详细模式输出 ====================
@@ -617,72 +619,73 @@ public class CliLauncher {
      * 打印帮助信息。
      */
     private static void printHelp() {
-        System.out.print("""
-Jcurl CLI — curl 兼容的 HTTP 客户端
-
-用法: java -jar jcurl-core.jar [选项] URL
-
-选项:
-  -X, --request METHOD      指定 HTTP 请求方法 (GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS)
-  -G, --get                 将 -d 数据放入 URL 查询参数
-  -H, --header HEADER       添加请求头 (格式: Key: Value)
-  -A, --user-agent AGENT    设置 User-Agent
-  -e, --referer URL         设置 Referer
-      --compressed          请求压缩 (Accept-Encoding: gzip, deflate)
-  -d, --data DATA           发送数据 (默认 POST, Content-Type: application/x-www-form-urlencoded)
-                            支持 @file 语法读取文件
-      --data-raw DATA       同 -d 但不解析 @file
-      --data-binary DATA    二进制数据 (@file 读取不处理换行)
-      --data-urlencode DATA URL 编码后发送
-  -F, --form KEY=VALUE      multipart/form-data (支持 @file)
-  -T, --upload-file FILE    上传文件 (PUT 模式)
-  -u, --user USER:PASS      Basic 认证
-      --bearer TOKEN        Bearer Token 认证
-  -b, --cookie COOKIE       发送 Cookie (字符串或 @file)
-  -o, --output FILE         输出到文件
-  -i, --include             输出中包含响应头
-  -s, --silent              静默模式
-  -v, --verbose             详细模式
-  -w, --write-out FORMAT    自定义输出格式
-  -L, --location            跟随重定向
-      --connect-timeout SEC 连接超时 (秒)
-  -m, --max-time SEC        最大请求时间 (秒)
-  -k, --insecure            跳过 SSL 验证
-      --resolve HOST:PORT:ADDR  自定义 DNS 解析 (地址段须为 IP, IPv6 用 [::1] 括号形式)
-      --url URL             显式指定 URL
-  -h, --help                显示帮助信息
-      --version             显示版本信息
-
-网络工具子命令 (不发起 HTTP 请求):
-  nslookup <host>           DNS 解析, 打印全部地址记录
-  ping <host> <port> [秒]    TCP 端口连通性探测 (等价 tcping)
-  tcping <host> <port> [秒]  同 ping
-  telnet <host> <port> [秒]  交互式 TCP 会话 (输入 quit/exit 退出)
-
-write-out 变量:
-  %{http_code}              HTTP 状态码
-  %{http_version}           HTTP 版本
-  %{content_type}           Content-Type
-  %{size_download}          下载大小
-  %{time_total}             总耗时 (秒)
-  %{time_connect}           连接耗时
-  %{time_starttransfer}     TTFB
-  %{url_effective}          最终 URL
-  %{response_header}        所有响应头
-  \\n                        换行
-
-退出码:
-  0     成功
-  1     连接错误
-  2     参数错误
-  3-9   HTTP 错误 (4xx/5xx 状态码末位数字)
-
-示例:
-  java -jar jcurl-core.jar https://httpbin.org/get
-  java -jar jcurl-core.jar -X POST -d '{"key":"value"}' -H "Content-Type: application/json" https://httpbin.org/post
-  java -jar jcurl-core.jar -u user:pass https://httpbin.org/basic-auth/user/pass
-  java -jar jcurl-core.jar -s -o response.json -w "%{http_code}\\n" https://httpbin.org/get
-""");
+        String nl = System.lineSeparator();
+        StringBuilder sb = new StringBuilder();
+        sb.append("Jcurl CLI — curl 兼容的 HTTP 客户端").append(nl);
+        sb.append(nl);
+        sb.append("用法: java -jar jcurl-core.jar [选项] URL").append(nl);
+        sb.append(nl);
+        sb.append("选项:").append(nl);
+        sb.append("  -X, --request METHOD      指定 HTTP 请求方法 (GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS)").append(nl);
+        sb.append("  -G, --get                 将 -d 数据放入 URL 查询参数").append(nl);
+        sb.append("  -H, --header HEADER       添加请求头 (格式: Key: Value)").append(nl);
+        sb.append("  -A, --user-agent AGENT    设置 User-Agent").append(nl);
+        sb.append("  -e, --referer URL         设置 Referer").append(nl);
+        sb.append("      --compressed          请求压缩 (Accept-Encoding: gzip, deflate)").append(nl);
+        sb.append("  -d, --data DATA           发送数据 (默认 POST, Content-Type: application/x-www-form-urlencoded)").append(nl);
+        sb.append("                            支持 @file 语法读取文件").append(nl);
+        sb.append("      --data-raw DATA       同 -d 但不解析 @file").append(nl);
+        sb.append("      --data-binary DATA    二进制数据 (@file 读取不处理换行)").append(nl);
+        sb.append("      --data-urlencode DATA URL 编码后发送").append(nl);
+        sb.append("  -F, --form KEY=VALUE      multipart/form-data (支持 @file)").append(nl);
+        sb.append("  -T, --upload-file FILE    上传文件 (PUT 模式)").append(nl);
+        sb.append("  -u, --user USER:PASS      Basic 认证").append(nl);
+        sb.append("      --bearer TOKEN        Bearer Token 认证").append(nl);
+        sb.append("  -b, --cookie COOKIE       发送 Cookie (字符串或 @file)").append(nl);
+        sb.append("  -o, --output FILE         输出到文件").append(nl);
+        sb.append("  -i, --include             输出中包含响应头").append(nl);
+        sb.append("  -s, --silent              静默模式").append(nl);
+        sb.append("  -v, --verbose             详细模式").append(nl);
+        sb.append("  -w, --write-out FORMAT    自定义输出格式").append(nl);
+        sb.append("  -L, --location            跟随重定向").append(nl);
+        sb.append("      --connect-timeout SEC 连接超时 (秒)").append(nl);
+        sb.append("  -m, --max-time SEC        最大请求时间 (秒)").append(nl);
+        sb.append("  -k, --insecure            跳过 SSL 验证").append(nl);
+        sb.append("      --resolve HOST:PORT:ADDR  自定义 DNS 解析 (地址段须为 IP, IPv6 用 [::1] 括号形式)").append(nl);
+        sb.append("      --url URL             显式指定 URL").append(nl);
+        sb.append("  -h, --help                显示帮助信息").append(nl);
+        sb.append("      --version             显示版本信息").append(nl);
+        sb.append(nl);
+        sb.append("网络工具子命令 (不发起 HTTP 请求):").append(nl);
+        sb.append("  nslookup <host>           DNS 解析, 打印全部地址记录").append(nl);
+        sb.append("  ping <host> <port> [秒]    TCP 端口连通性探测 (等价 tcping)").append(nl);
+        sb.append("  tcping <host> <port> [秒]  同 ping").append(nl);
+        sb.append("  telnet <host> <port> [秒]  交互式 TCP 会话 (输入 quit/exit 退出)").append(nl);
+        sb.append(nl);
+        sb.append("write-out 变量:").append(nl);
+        sb.append("  %{http_code}              HTTP 状态码").append(nl);
+        sb.append("  %{http_version}           HTTP 版本").append(nl);
+        sb.append("  %{content_type}           Content-Type").append(nl);
+        sb.append("  %{size_download}          下载大小").append(nl);
+        sb.append("  %{time_total}             总耗时 (秒)").append(nl);
+        sb.append("  %{time_connect}           连接耗时").append(nl);
+        sb.append("  %{time_starttransfer}     TTFB").append(nl);
+        sb.append("  %{url_effective}          最终 URL").append(nl);
+        sb.append("  %{response_header}        所有响应头").append(nl);
+        sb.append("  \\n                        换行").append(nl);
+        sb.append(nl);
+        sb.append("退出码:").append(nl);
+        sb.append("  0     成功").append(nl);
+        sb.append("  1     连接错误").append(nl);
+        sb.append("  2     参数错误").append(nl);
+        sb.append("  3-9   HTTP 错误 (4xx/5xx 状态码末位数字)").append(nl);
+        sb.append(nl);
+        sb.append("示例:").append(nl);
+        sb.append("  java -jar jcurl-core.jar https://httpbin.org/get").append(nl);
+        sb.append("  java -jar jcurl-core.jar -X POST -d '{\"key\":\"value\"}' -H \"Content-Type: application/json\" https://httpbin.org/post").append(nl);
+        sb.append("  java -jar jcurl-core.jar -u user:pass https://httpbin.org/basic-auth/user/pass").append(nl);
+        sb.append("  java -jar jcurl-core.jar -s -o response.json -w \"%{http_code}\\n\" https://httpbin.org/get").append(nl);
+        System.out.print(sb);
     }
 
     /**

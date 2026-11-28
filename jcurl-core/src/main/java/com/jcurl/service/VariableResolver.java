@@ -4,7 +4,6 @@ import com.jcurl.model.Collection;
 import com.jcurl.model.Environment;
 import com.jcurl.model.GlobalVariables;
 import com.jcurl.plugin.model.component.Variable;
-import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -28,7 +27,6 @@ import java.util.regex.Pattern;
  * <p>
  * 可在 URL、Query Params 值、Header 值、Body 文本(Raw)、认证配置值中使用。
  */
-@Service
 public class VariableResolver {
 
     /** 变量占位符正则:{{varName}},不匹配 {{$func}} */
@@ -61,7 +59,7 @@ public class VariableResolver {
         }
 
         Matcher matcher = VARIABLE_PATTERN.matcher(result);
-        StringBuilder sb = new StringBuilder();
+        StringBuffer sb = new StringBuffer();
         while (matcher.find()) {
             String varName = matcher.group(1).trim();
             String value = lookupVariable(varName, scope);

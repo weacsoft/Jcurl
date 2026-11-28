@@ -1,8 +1,11 @@
 package com.jcurl.service;
+import com.jcurl.config.AppContext;
+import com.jcurl.config.AppProperties;
+import com.jcurl.store.JsonStoreService;
+import org.junit.jupiter.api.BeforeEach;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.jcurl.config.AppConfig;
 import com.jcurl.model.Collection;
 import com.jcurl.model.FolderNode;
 import com.jcurl.model.RequestNode;
@@ -11,10 +14,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -24,25 +23,26 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * ImportExportService 集成测试 — 验证 Postman v2.1、OpenAPI 3.0、cURL 导入导出。
  */
-@SpringBootTest(classes = AppConfig.class)
 class ImportExportServiceTest {
 
     @TempDir
-    static Path tempDir;
+    Path tempDir;
 
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("jcurl.data-dir", () -> tempDir.toString());
-    }
-
-    @Autowired
     private ImportExportService importExportService;
-
-    @Autowired
     private CollectionService collectionService;
-
-    @Autowired
     private ObjectMapper objectMapper;
+
+    @BeforeEach
+    void setUp() {
+        AppProperties props = new AppProperties();
+        props.setDataDir(tempDir.toString());
+        ObjectMapper mapper = AppContext.buildMapper();
+        JsonStoreService store = new JsonStoreService(mapper, props);
+        store.init();
+        collectionService = new CollectionService(store);
+        importExportService = new ImportExportService(mapper, collectionService);
+        objectMapper = mapper;
+    }
 
     private final java.util.List<String> createdCollectionIds = new java.util.ArrayList<>();
 

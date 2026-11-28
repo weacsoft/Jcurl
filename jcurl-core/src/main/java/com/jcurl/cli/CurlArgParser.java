@@ -48,22 +48,22 @@ public class CurlArgParser {
     private static final Logger log = LoggerFactory.getLogger(CurlArgParser.class);
 
     /** 需要值的短选项 */
-    private static final Set<Character> SHORT_VALUE_OPTS = Set.of(
+    private static final Set<Character> SHORT_VALUE_OPTS = new java.util.HashSet<>(java.util.Arrays.asList(
             'X', 'H', 'A', 'e', 'd', 'F', 'T', 'u', 'b', 'o', 'w', 'm'
-    );
+    ));
 
     /** 标志型短选项 (不需要值) */
-    private static final Set<Character> SHORT_FLAG_OPTS = Set.of(
+    private static final Set<Character> SHORT_FLAG_OPTS = new java.util.HashSet<>(java.util.Arrays.asList(
             'G', 'i', 's', 'v', 'L', 'k', 'h'
-    );
+    ));
 
     /** 需要值的长选项 */
-    private static final Set<String> LONG_VALUE_OPTS = Set.of(
+    private static final Set<String> LONG_VALUE_OPTS = new java.util.HashSet<>(java.util.Arrays.asList(
             "request", "header", "user-agent", "referer", "data", "data-raw",
             "data-binary", "data-urlencode", "form", "upload-file", "user",
             "bearer", "cookie", "output", "write-out", "connect-timeout",
             "max-time", "resolve", "url"
-    );
+    ));
 
     /**
      * 解析命令行参数。
@@ -407,7 +407,7 @@ public class CurlArgParser {
             RequestBody body = new RequestBody("binary");
             body.setFilePath(uploadFile);
             try {
-                body.setFileName(Path.of(uploadFile).getFileName().toString());
+                body.setFileName(java.nio.file.Paths.get(uploadFile).getFileName().toString());
             } catch (Exception e) {
                 body.setFileName(uploadFile);
             }
@@ -464,7 +464,7 @@ public class CurlArgParser {
         if (supportFile && value.startsWith("@")) {
             String filePath = value.substring(1);
             try {
-                String content = Files.readString(Path.of(filePath), StandardCharsets.UTF_8);
+                String content = new String(Files.readAllBytes(java.nio.file.Paths.get(filePath)), StandardCharsets.UTF_8);
                 if (!isBinary) {
                     // -d / --data 去除尾部换行符
                     content = content.replaceAll("[\\r\\n]+$", "");
@@ -500,8 +500,8 @@ public class CurlArgParser {
             String name = atIdx > 0 ? value.substring(0, atIdx) : null;
             String filePath = value.substring(atIdx + 1);
             try {
-                String content = Files.readString(Path.of(filePath), StandardCharsets.UTF_8);
-                String encoded = URLEncoder.encode(content, StandardCharsets.UTF_8);
+                String content = new String(Files.readAllBytes(java.nio.file.Paths.get(filePath)), StandardCharsets.UTF_8);
+                String encoded = URLEncoder.encode(content, "UTF-8");
                 if (name != null && !name.isEmpty()) {
                     return name + "=" + encoded;
                 }
@@ -517,7 +517,7 @@ public class CurlArgParser {
         if (eqIdx >= 0) {
             String name = value.substring(0, eqIdx);
             String content = value.substring(eqIdx + 1);
-            String encoded = URLEncoder.encode(content, StandardCharsets.UTF_8);
+            String encoded = urlEncodeUtf8(content);
             if (!name.isEmpty()) {
                 return name + "=" + encoded;
             }
@@ -525,7 +525,16 @@ public class CurlArgParser {
         }
 
         // 纯 content, 编码全部
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+        return urlEncodeUtf8(value);
+    }
+
+    /** URL 编码(UTF-8)。UTF-8 在所有 JDK 中均受支持, 该检查异常实际不会触发。 */
+    private static String urlEncodeUtf8(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            return s;
+        }
     }
 
     /**
@@ -591,7 +600,7 @@ public class CurlArgParser {
             }
             FormItem item = FormItem.file(key, filePath, mimeType);
             try {
-                item.setFileName(Path.of(filePath).getFileName().toString());
+                item.setFileName(java.nio.file.Paths.get(filePath).getFileName().toString());
             } catch (Exception e) {
                 item.setFileName(filePath);
             }
@@ -625,7 +634,7 @@ public class CurlArgParser {
         if (value.startsWith("@")) {
             String filePath = value.substring(1);
             try {
-                return Files.readString(Path.of(filePath), StandardCharsets.UTF_8).trim();
+                return new String(Files.readAllBytes(java.nio.file.Paths.get(filePath)), StandardCharsets.UTF_8).trim();
             } catch (IOException e) {
                 log.warn("读取 Cookie 文件失败: {}", filePath, e);
                 errors.add("无法读取 Cookie 文件: " + filePath);

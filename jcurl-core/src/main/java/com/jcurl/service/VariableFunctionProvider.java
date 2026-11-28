@@ -1,12 +1,10 @@
 package com.jcurl.service;
 
 import com.jcurl.plugin.PluginService;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -26,32 +24,34 @@ import java.util.regex.Pattern;
  * <p>
  * 可被插件扩展:通过 {@link com.jcurl.plugin.extension.VariableFunctionExtension} 扩展点
  * 注册自定义函数,内置函数不命中时自动委托给插件查询。
+ * <p>
+ * 插件服务由 AppContext 在装配完成后经 {@link #setPluginService(PluginService)} 注入,
+ * 以打断 PluginService → VariableResolver → 本类 → PluginService 的循环依赖。
  */
-@Component
 public class VariableFunctionProvider {
 
     /** 动态函数正则:{{$funcName}} 或 {{$funcName arg1 arg2}} */
     private static final Pattern FUNCTION_PATTERN = Pattern.compile("\\{\\{\\$([a-zA-Z]\\w*)(?:\\s+([^}]*))?\\}\\}");
 
     /** 内置函数映射 */
-    private final Map<String, java.util.function.Function<String[], String>> builtinFunctions;
+    private final Map<String, java.util.function.Function<String[], String>> builtinFunctions = new HashMap<>();
 
-    /** 插件服务(@Lazy 避免循环依赖: PluginService → VariableResolver → 本类 → PluginService) */
-    @Autowired
-    @Lazy
-    private PluginService pluginService;
+    /** 插件服务(由 AppContext 注入,打断循环依赖) */
+    private volatile PluginService pluginService;
+
+    public void setPluginService(PluginService pluginService) {
+        this.pluginService = pluginService;
+    }
 
     public VariableFunctionProvider() {
-        this.builtinFunctions = Map.of(
-                "timestamp", args -> String.valueOf(Instant.now().getEpochSecond()),
-                "uuid", args -> UUID.randomUUID().toString(),
-                "randomInt", args -> {
-                    int min = args.length > 0 ? parseIntSafe(args[0], 0) : 0;
-                    int max = args.length > 1 ? parseIntSafe(args[1], 1000) : 1000;
-                    return String.valueOf(ThreadLocalRandom.current().nextInt(min, max + 1));
-                },
-                "datetime", args -> DateTimeFormatter.ISO_INSTANT.format(Instant.now())
-        );
+        builtinFunctions.put("timestamp", args -> String.valueOf(Instant.now().getEpochSecond()));
+        builtinFunctions.put("uuid", args -> UUID.randomUUID().toString());
+        builtinFunctions.put("randomInt", args -> {
+            int min = args.length > 0 ? parseIntSafe(args[0], 0) : 0;
+            int max = args.length > 1 ? parseIntSafe(args[1], 1000) : 1000;
+            return String.valueOf(ThreadLocalRandom.current().nextInt(min, max + 1));
+        });
+        builtinFunctions.put("datetime", args -> DateTimeFormatter.ISO_INSTANT.format(Instant.now()));
     }
 
     /**
@@ -66,7 +66,7 @@ public class VariableFunctionProvider {
         }
 
         Matcher matcher = FUNCTION_PATTERN.matcher(input);
-        StringBuilder result = new StringBuilder();
+        StringBuffer result = new StringBuffer();
         while (matcher.find()) {
             String funcName = matcher.group(1);
             String argsStr = matcher.group(2);

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jcurl.service.HttpEngineService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.util.function.Consumer;
 
@@ -13,7 +12,6 @@ import java.util.function.Consumer;
  * <p>
  * 提供性能测试的启动、取消、状态查询接口,供 UI 层调用。
  */
-@Service
 public class PerformanceTestService {
 
     private static final Logger log = LoggerFactory.getLogger(PerformanceTestService.class);

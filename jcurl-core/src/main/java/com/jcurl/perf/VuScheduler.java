@@ -29,12 +29,14 @@ public class VuScheduler {
      * @return 当前应有的活跃 VU 数(至少 1)
      */
     public int getTargetVuCount(double elapsedSeconds) {
-        int result = switch (config.getLoadModel()) {
-            case CONSTANT -> calculateConstant(elapsedSeconds);
-            case RAMP_UP -> calculateRampUp(elapsedSeconds);
-            case STAIRS -> calculateStairs(elapsedSeconds);
-            case WAVE -> calculateWave(elapsedSeconds);
-        };
+        int result;
+        switch (config.getLoadModel()) {
+            case CONSTANT: result = calculateConstant(elapsedSeconds); break;
+            case RAMP_UP: result = calculateRampUp(elapsedSeconds); break;
+            case STAIRS: result = calculateStairs(elapsedSeconds); break;
+            case WAVE: result = calculateWave(elapsedSeconds); break;
+            default: result = 1; break;
+        }
         return Math.max(1, Math.min(result, config.getMaxVus()));
     }
 

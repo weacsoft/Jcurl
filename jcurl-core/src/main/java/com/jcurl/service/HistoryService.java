@@ -13,7 +13,6 @@ import com.jcurl.plugin.model.dto.TimingMetrics;
 import com.jcurl.store.JsonStoreService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -37,7 +36,6 @@ import java.util.stream.Collectors;
  * <p>
  * 存储路径: {@code .api-client/history.json}
  */
-@Service
 public class HistoryService {
 
     private static final Logger log = LoggerFactory.getLogger(HistoryService.class);
@@ -119,7 +117,7 @@ public class HistoryService {
      * @return 匹配的历史记录列表(按时间倒序)
      */
     public List<HistoryRecord> searchHistory(String keyword) {
-        if (keyword == null || keyword.isBlank()) {
+        if (keyword == null || keyword.trim().isEmpty()) {
             return listHistory();
         }
         String lower = keyword.toLowerCase();
@@ -237,7 +235,7 @@ public class HistoryService {
      */
     private String generateName(RequestConfig config) {
         String url = config.getUrl();
-        if (url == null || url.isBlank()) {
+        if (url == null || url.trim().isEmpty()) {
             return config.getMethod() + " Request";
         }
         // 去掉 query string

@@ -3,7 +3,6 @@ package com.jcurl.perf;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,7 +19,6 @@ import java.util.List;
  * JSON: 结构化数据,便于程序解析。
  * CSV: 简单表格,适合导入 Excel。
  */
-@Component
 public class ReportExporter {
 
     private static final Logger log = LoggerFactory.getLogger(ReportExporter.class);
@@ -43,33 +41,56 @@ public class ReportExporter {
                            PerformanceTestConfig config, Path outputPath) throws IOException {
         StringBuilder html = new StringBuilder(8192);
 
-        html.append("""
-            <!DOCTYPE html>
-            <html lang="zh-CN">
-            <head>
-                <meta charset="UTF-8">
-                <title>Jcurl 性能测试报告</title>
-                <style>
-                    body { font-family: 'Segoe UI', sans-serif; margin: 20px; background: #f5f5f5; }
-                    h1 { color: #333; }
-                    .summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 20px 0; }
-                    .card { background: white; padding: 16px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
-                    .card .label { color: #888; font-size: 12px; }
-                    .card .value { font-size: 24px; font-weight: bold; color: #2563eb; }
-                    .card.error .value { color: #dc2626; }
-                    .card.success .value { color: #16a34a; }
-                    table { width: 100%%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; }
-                    th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #eee; }
-                    th { background: #f8f8f8; font-weight: 600; }
-                    .chart-container { background: white; padding: 16px; border-radius: 8px; margin: 16px 0; }
-                    canvas { width: 100%%; height: 200px; }
-                    .footer { color: #888; font-size: 12px; margin-top: 20px; }
-                </style>
-            </head>
-            <body>
-            <h1>Jcurl 性能测试报告</h1>
-            <p>生成时间: %s | 负载模型: %s | 持续时间: %ds | 最大VU: %d</p>
-            """.formatted(
+        html.append(String.format(
+            "<!DOCTYPE html>\n"
+                +
+            "<html lang=\"zh-CN\">\n"
+                +
+            "<head>\n"
+                +
+            "    <meta charset=\"UTF-8\">\n"
+                +
+            "    <title>Jcurl 性能测试报告</title>\n"
+                +
+            "    <style>\n"
+                +
+            "        body { font-family: 'Segoe UI', sans-serif; margin: 20px; background: #f5f5f5; }\n"
+                +
+            "        h1 { color: #333; }\n"
+                +
+            "        .summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 20px 0; }\n"
+                +
+            "        .card { background: white; padding: 16px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }\n"
+                +
+            "        .card .label { color: #888; font-size: 12px; }\n"
+                +
+            "        .card .value { font-size: 24px; font-weight: bold; color: #2563eb; }\n"
+                +
+            "        .card.error .value { color: #dc2626; }\n"
+                +
+            "        .card.success .value { color: #16a34a; }\n"
+                +
+            "        table { width: 100%%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; }\n"
+                +
+            "        th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #eee; }\n"
+                +
+            "        th { background: #f8f8f8; font-weight: 600; }\n"
+                +
+            "        .chart-container { background: white; padding: 16px; border-radius: 8px; margin: 16px 0; }\n"
+                +
+            "        canvas { width: 100%%; height: 200px; }\n"
+                +
+            "        .footer { color: #888; font-size: 12px; margin-top: 20px; }\n"
+                +
+            "    </style>\n"
+                +
+            "</head>\n"
+                +
+            "<body>\n"
+                +
+            "<h1>Jcurl 性能测试报告</h1>\n"
+                +
+            "<p>生成时间: %s | 负载模型: %s | 持续时间: %ds | 最大VU: %d</p>",
                 LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
                 config.getLoadModel(), config.getDurationSeconds(), config.getMaxVus()));
 
@@ -120,40 +141,64 @@ public class ReportExporter {
         html.append("var p90Data=").append(toJsArray(history, "p90")).append(";");
         html.append("var p95Data=").append(toJsArray(history, "p95")).append(";");
         html.append("var p99Data=").append(toJsArray(history, "p99")).append(";");
-        html.append("""
-            function drawChart(canvasId, datasets, labels) {
-                var canvas = document.getElementById(canvasId);
-                if (!canvas) return;
-                var ctx = canvas.getContext('2d');
-                var w = canvas.width = canvas.offsetWidth;
-                var h = canvas.height = canvas.offsetHeight;
-                ctx.clearRect(0, 0, w, h);
-                if (datasets.length === 0 || datasets[0].length === 0) return;
-                var maxVal = 0;
-                datasets.forEach(function(d) { d.forEach(function(v) { if (v > maxVal) maxVal = v; }); });
-                if (maxVal === 0) maxVal = 1;
-                var colors = ['#2563eb', '#dc2626', '#16a34a', '#9333ea'];
-                datasets.forEach(function(data, idx) {
-                    ctx.strokeStyle = colors[idx % colors.length];
-                    ctx.lineWidth = 2;
-                    ctx.beginPath();
-                    data.forEach(function(v, i) {
-                        var x = (i / (data.length - 1)) * w;
-                        var y = h - (v / maxVal) * h;
-                        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-                    });
-                    ctx.stroke();
-                });
-            }
-            drawChart('rpsChart', [rpsData]);
-            drawChart('latencyChart', [p50Data, p90Data, p95Data, p99Data]);
-            """);
+        html.append(
+            "function drawChart(canvasId, datasets, labels) {\n"
+                +
+            "    var canvas = document.getElementById(canvasId);\n"
+                +
+            "    if (!canvas) return;\n"
+                +
+            "    var ctx = canvas.getContext('2d');\n"
+                +
+            "    var w = canvas.width = canvas.offsetWidth;\n"
+                +
+            "    var h = canvas.height = canvas.offsetHeight;\n"
+                +
+            "    ctx.clearRect(0, 0, w, h);\n"
+                +
+            "    if (datasets.length === 0 || datasets[0].length === 0) return;\n"
+                +
+            "    var maxVal = 0;\n"
+                +
+            "    datasets.forEach(function(d) { d.forEach(function(v) { if (v > maxVal) maxVal = v; }); });\n"
+                +
+            "    if (maxVal === 0) maxVal = 1;\n"
+                +
+            "    var colors = ['#2563eb', '#dc2626', '#16a34a', '#9333ea'];\n"
+                +
+            "    datasets.forEach(function(data, idx) {\n"
+                +
+            "        ctx.strokeStyle = colors[idx % colors.length];\n"
+                +
+            "        ctx.lineWidth = 2;\n"
+                +
+            "        ctx.beginPath();\n"
+                +
+            "        data.forEach(function(v, i) {\n"
+                +
+            "            var x = (i / (data.length - 1)) * w;\n"
+                +
+            "            var y = h - (v / maxVal) * h;\n"
+                +
+            "            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);\n"
+                +
+            "        });\n"
+                +
+            "        ctx.stroke();\n"
+                +
+            "    });\n"
+                +
+            "}\n"
+                +
+            "drawChart('rpsChart', [rpsData]);\n"
+                +
+            "drawChart('latencyChart', [p50Data, p90Data, p95Data, p99Data]);");
         html.append("</script>");
 
         html.append("<div class=\"footer\">Generated by Jcurl Performance Test Engine</div>");
         html.append("</body></html>");
 
-        Files.writeString(outputPath, html.toString());
+        Files.write(outputPath, html.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         log.info("HTML 报告已导出: {}", outputPath);
     }
 
@@ -162,14 +207,14 @@ public class ReportExporter {
      */
     public void exportJson(MetricsSnapshot snapshot, List<MetricsSnapshot> history,
                            PerformanceTestConfig config, Path outputPath) throws IOException {
-        var report = new java.util.LinkedHashMap<String, Object>();
+        java.util.LinkedHashMap<String, Object> report = new java.util.LinkedHashMap<String, Object>();
         report.put("generatedAt", LocalDateTime.now().toString());
         report.put("config", config);
         report.put("summary", snapshot);
         report.put("history", history);
 
         String json = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(report);
-        Files.writeString(outputPath, json);
+        Files.write(outputPath, json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         log.info("JSON 报告已导出: {}", outputPath);
     }
 
@@ -186,7 +231,7 @@ public class ReportExporter {
                     s.getFailureCount(), s.getRps(), s.getAvgLatency(),
                     s.getP50(), s.getP90(), s.getP95(), s.getP99(), s.getErrorRate()));
         }
-        Files.writeString(outputPath, csv.toString());
+        Files.write(outputPath, csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         log.info("CSV 报告已导出: {}", outputPath);
     }
 
@@ -207,17 +252,22 @@ public class ReportExporter {
     private String toJsArray(List<MetricsSnapshot> history, String field) {
         List<Double> values = new ArrayList<>();
         for (MetricsSnapshot s : history) {
-            values.add(switch (field) {
-                case "rps" -> s.getRps();
-                case "p50" -> s.getP50();
-                case "p90" -> s.getP90();
-                case "p95" -> s.getP95();
-                case "p99" -> s.getP99();
-                default -> 0.0;
-            });
+            values.add(pickField(s, field));
         }
         return values.stream()
                 .map(v -> String.format("%.2f", v))
                 .reduce("[", (a, b) -> a.equals("[") ? a + b : a + "," + b) + "]";
     }
+    /** 按字段名取出对应吞吐/延迟指标。 */
+    private static double pickField(MetricsSnapshot s, String field) {
+        switch (field) {
+            case "rps": return s.getRps();
+            case "p50": return s.getP50();
+            case "p90": return s.getP90();
+            case "p95": return s.getP95();
+            case "p99": return s.getP99();
+            default: return 0.0;
+        }
+    }
+
 }

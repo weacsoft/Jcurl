@@ -3,7 +3,6 @@ package com.jcurl.service;
 import com.jcurl.plugin.model.component.AuthConfig;
 import com.jcurl.plugin.model.component.Header;
 import com.jcurl.plugin.model.component.RequestBody;
-import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -27,7 +26,6 @@ import java.util.Map;
  * <p>
  * 移植自 Swing 版 Jcurl, 适配 core 的 Header / AuthConfig / RequestBody 模型。
  */
-@Component
 public class DefaultHeaderProvider {
 
     /** 标记为自动生成的头描述, 同时用于界面区分只读行。 */
@@ -202,7 +200,7 @@ public class DefaultHeaderProvider {
             return null;
         }
         String rawContentType = body.getRawContentType();
-        if (rawContentType != null && !rawContentType.isBlank()) {
+        if (rawContentType != null && !rawContentType.trim().isEmpty()) {
             return rawContentType;
         }
         String rawType = body.getRawType() != null ? body.getRawType() : "text";

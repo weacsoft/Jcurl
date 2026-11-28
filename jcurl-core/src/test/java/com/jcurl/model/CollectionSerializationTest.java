@@ -1,29 +1,39 @@
 package com.jcurl.model;
+import com.jcurl.config.AppContext;
+import com.jcurl.config.AppProperties;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.jcurl.config.AppConfig;
 import com.jcurl.plugin.model.component.AuthConfig;
 import com.jcurl.plugin.model.component.Header;
 import com.jcurl.plugin.model.component.QueryParam;
 import com.jcurl.plugin.model.component.RequestBody;
 import com.jcurl.store.JsonStoreService;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Collection 树多态序列化测试 — 验证 Folder 无限嵌套与 Request 节点的 JSON 读写。
  */
-@SpringBootTest(classes = AppConfig.class)
 class CollectionSerializationTest {
 
-    @Autowired
-    private ObjectMapper mapper;
+    @TempDir
+    Path tempDir;
 
-    @Autowired
+    private ObjectMapper mapper;
     private JsonStoreService store;
+
+    @BeforeEach
+    void setUp() {
+        AppProperties props = new AppProperties();
+        props.setDataDir(tempDir.toString());
+        mapper = AppContext.buildMapper();
+        store = new JsonStoreService(mapper, props);
+        store.init();
+    }
 
     @Test
     void shouldSerializeAndDeserializeNestedTree() throws Exception {

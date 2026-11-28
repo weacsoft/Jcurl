@@ -77,7 +77,7 @@ public class ExtensionRegistry {
     @SuppressWarnings("unchecked")
     public <T extends ExtensionPoint> List<T> getExtensions(Class<T> extensionType) {
         List<ExtensionPoint> list = registry.get(extensionType);
-        if (list == null) return List.of();
+        if (list == null) return java.util.Collections.emptyList();
         return (List<T>) (List<?>) list;
     }
 

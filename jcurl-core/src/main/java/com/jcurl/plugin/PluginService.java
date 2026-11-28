@@ -12,10 +12,8 @@ import com.jcurl.service.CollectionService;
 import com.jcurl.service.EnvironmentService;
 import com.jcurl.service.HistoryService;
 import com.jcurl.service.VariableResolver;
-import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,7 +36,6 @@ import java.util.Map;
  *   <li>提供插件管理操作(加载/卸载/重载/启用/禁用)</li>
  * </ul>
  */
-@Service
 public class PluginService {
 
     private static final Logger log = LoggerFactory.getLogger(PluginService.class);
@@ -68,7 +65,6 @@ public class PluginService {
         this.objectMapper = objectMapper;
     }
 
-    @PostConstruct
     public void init() {
         Path dataDir = resolveDataDir();
         this.pluginsDir = dataDir.resolve("plugins");
@@ -315,19 +311,19 @@ public class PluginService {
     private Path resolveDataDir() {
         // 1. 系统属性 jcurl.data-dir 优先
         String sysProp = System.getProperty("jcurl.data-dir");
-        if (sysProp != null && !sysProp.isBlank()) {
-            return Path.of(sysProp);
+        if (sysProp != null && !sysProp.trim().isEmpty()) {
+            return java.nio.file.Paths.get(sysProp);
         }
         // 2. 环境变量 JCURL_DATA_DIR
         String envVar = System.getenv("JCURL_DATA_DIR");
-        if (envVar != null && !envVar.isBlank()) {
-            return Path.of(envVar);
+        if (envVar != null && !envVar.trim().isEmpty()) {
+            return java.nio.file.Paths.get(envVar);
         }
         // 3. 配置文件中的 jcurl.data-dir
-        if (appProperties.getDataDir() != null && !appProperties.getDataDir().isBlank()) {
-            return Path.of(appProperties.getDataDir());
+        if (appProperties.getDataDir() != null && !appProperties.getDataDir().trim().isEmpty()) {
+            return java.nio.file.Paths.get(appProperties.getDataDir());
         }
         // 4. 默认: 当前工作目录下 .api-client
-        return Path.of(System.getProperty("user.dir"), ".api-client");
+        return java.nio.file.Paths.get(System.getProperty("user.dir"), ".api-client");
     }
 }

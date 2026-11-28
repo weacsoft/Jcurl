@@ -24,8 +24,6 @@ import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
 import java.util.*;
@@ -44,8 +42,6 @@ import java.util.regex.Pattern;
  *   <li>右键复制(行/全部) + 列排序</li>
  * </ul>
  */
-@Lazy
-@Component
 public class ResponseView implements ResponseListener {
 
     private static final Logger log = LoggerFactory.getLogger(ResponseView.class);

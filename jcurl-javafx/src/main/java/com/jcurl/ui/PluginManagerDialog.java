@@ -15,8 +15,6 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,8 +46,6 @@ import java.util.Optional;
  *       防止编译 / IO 阻塞 JavaFX UI 线程。操作期间显示进度提示并禁用按钮。</li>
  * </ul>
  */
-@Lazy
-@Component
 public class PluginManagerDialog {
 
     private static final Logger log = LoggerFactory.getLogger(PluginManagerDialog.class);
