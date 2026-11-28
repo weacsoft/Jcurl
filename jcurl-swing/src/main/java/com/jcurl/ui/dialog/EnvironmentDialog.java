@@ -126,6 +126,15 @@ public class EnvironmentDialog extends JDialog {
         variablesTableModel = new DefaultTableModel(new String[]{"启用", "Key", "Value", "敏感"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
+                // Value 列: 隐藏模式下, 已掩码的敏感行禁止编辑——双击不会打开单元格编辑器,
+                // 真实值不会暴露 (渲染器只覆盖非编辑态, 编辑器侧由这里把门)。
+                // 显式"显示敏感值"后恢复可编辑, 与既有语义一致。
+                if (column == 2) {
+                    Boolean secret = (Boolean) getValueAt(row, 3);
+                    if (!showSecretValues && Boolean.TRUE.equals(secret)) {
+                        return false;
+                    }
+                }
                 return true;
             }
 
@@ -161,6 +170,8 @@ public class EnvironmentDialog extends JDialog {
                 return this;
             }
         });
+        // Value 列不需要自定义编辑器: 敏感行在隐藏模式下由模型 isCellEditable 禁止编辑 (见上方),
+        // 双击不会打开编辑器, 真实值不会暴露; 显式"显示敏感值"后由标准 DefaultCellEditor 编辑。
 
         // 敏感列表头 tooltip 说明
         TableColumn secretColumn = variablesTable.getColumnModel().getColumn(3);
@@ -321,6 +332,12 @@ public class EnvironmentDialog extends JDialog {
      * 保存当前编辑的环境。新建时调用 createEnvironment 再 updateEnvironment, 已有时直接 updateEnvironment。
      */
     private void saveCurrentEnvironment() {
+        // 先提交表格中正在进行的单元格编辑, 否则其输入内容不会写回模型, 保存时会静默丢失。
+        // 本 JDK 的 --release 8 面里没有 JTable.stopCellEditing() (Java 9+ 才引入),
+        // 用等价的 getCellEditor().stopCellEditing() 提交; 无活动编辑器时 getCellEditor() 返回 null。
+        if (variablesTable.getCellEditor() != null) {
+            variablesTable.getCellEditor().stopCellEditing();
+        }
         String name = nameField.getText();
         if (name == null || name.trim().isEmpty()) {
             JOptionPane.showMessageDialog(this, "环境名称不能为空。",

@@ -15,6 +15,7 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
+import javax.swing.JTextField;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableCellRenderer;
@@ -52,6 +53,7 @@ public class GlobalVariableDialog extends JDialog {
     /** 是否在界面中显示敏感变量的真实值 (false 时敏感值掩码显示为 ******) */
     private boolean showSecretValues = false;
 
+
     public GlobalVariableDialog(JFrame parent, EnvironmentService environmentService) {
         super(parent, "全局变量", true);
         this.environmentService = environmentService;
@@ -62,6 +64,15 @@ public class GlobalVariableDialog extends JDialog {
         variablesTableModel = new DefaultTableModel(new String[]{"启用", "Key", "Value", "敏感"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
+                // Value 列: 隐藏模式下, 已掩码的敏感行禁止编辑——双击不会打开单元格编辑器,
+                // 真实值不会暴露 (渲染器只覆盖非编辑态, 编辑器侧由这里把门)。
+                // 显式"显示敏感值"后恢复可编辑, 与既有语义一致。
+                if (column == 2) {
+                    Boolean secret = (Boolean) getValueAt(row, 3);
+                    if (!showSecretValues && Boolean.TRUE.equals(secret)) {
+                        return false;
+                    }
+                }
                 return true;
             }
 
@@ -97,6 +108,8 @@ public class GlobalVariableDialog extends JDialog {
                 return this;
             }
         });
+        // Value 列不需要自定义编辑器: 敏感行在隐藏模式下由模型 isCellEditable 禁止编辑 (见上方),
+        // 双击不会打开编辑器, 真实值不会暴露; 显式"显示敏感值"后由标准 DefaultCellEditor 编辑。
 
         // 敏感列表头 tooltip 说明
         TableColumn secretColumn = table.getColumnModel().getColumn(3);
@@ -178,6 +191,12 @@ public class GlobalVariableDialog extends JDialog {
      * 保存所有变量。收集表格数据为 List&lt;Variable&gt;, 调用 saveGlobalVariables 全量覆盖。
      */
     private void saveAllVariables() {
+        // 先提交表格中正在进行的单元格编辑, 否则其输入内容不会写回模型, 保存时会静默丢失。
+        // 本 JDK 的 --release 8 面里没有 JTable.stopCellEditing() (Java 9+ 才引入),
+        // 用等价的 getCellEditor().stopCellEditing() 提交; 无活动编辑器时 getCellEditor() 返回 null。
+        if (table.getCellEditor() != null) {
+            table.getCellEditor().stopCellEditing();
+        }
         try {
             List<Variable> variables = new ArrayList<>();
             for (int i = 0; i < variablesTableModel.getRowCount(); i++) {

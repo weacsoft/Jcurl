@@ -51,6 +51,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -91,6 +94,22 @@ public class RequestBuilderView implements RequestSelectionListener {
     private final DefaultHeaderProvider defaultHeaderProvider;
     /** Cookie 管理服务 (用于预览将随请求发送的 Cookie) */
     private final CookieService cookieService;
+
+    /**
+     * 用于把 Cookie 预览的磁盘读取移出 JavaFX Application Thread 的单线程守护执行器。
+     * <p>
+     * {@link #updateCookiePreview(String)} 在 URL 输入框每次键击时都会被调用,
+     * 若直接在 FX 线程做磁盘 IO (CookieService 从磁盘加载), 快速输入时会卡顿。
+     * 单线程保证同一时刻只有一个预览查询在执行, 顺序可控; 守护线程不阻止 JVM 退出。
+     */
+    private final ExecutorService cookiePreviewExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jcurl-cookie-preview");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** Cookie 预览请求序号: 用于丢弃过期结果, 保证只有最新 URL 的查询回写到 UI */
+    private final AtomicLong cookiePreviewSeq = new AtomicLong(0);
 
     /** 响应监听器(由响应展示视图设置) */
     private ResponseListener responseListener;
@@ -180,8 +199,27 @@ public class RequestBuilderView implements RequestSelectionListener {
     /** URL ↔ Params 同步防重入标志 */
     private boolean syncingUrlParams = false;
 
+    /**
+     * URL 字段获得焦点瞬间的文本 (基线)。
+     * 失焦时若当前文本与此基线不同, 才做 URL→表 同步; 相同 (用户没改 URL) 则不触发,
+     * 避免仅聚焦一下就把表里"在表里但不在 URL"的禁用行清空。
+     */
+    private String urlFocusBaseline;
+
     /** 当前请求的 executionId(用于取消) */
     private String currentExecutionId;
+
+    /**
+     * 加载进来的请求所携带的超时配置快照(毫秒)。
+     * <p>
+     * 本视图没有独立的超时输入控件, 但 {@link #loadConfigToUI(RequestConfig)} 会把
+     * 请求/历史里的超时读入 config。若不在此保存快照, {@link #collectConfig()} 重新构建
+     * config 时这些超时会被丢弃(默认值), 导致"加载一个自定义超时的请求 → 保存"时
+     * 超时配置静默丢失。此处保留快照, 在 collectConfig 时回写, 保证 round-trip 不丢失。
+     */
+    private Integer loadedConnectTimeoutMs;
+    private Integer loadedReadTimeoutMs;
+    private Integer loadedCallTimeoutMs;
 
     // ==================== 变量自动补全 ====================
     /** 变量补全弹窗 */
@@ -294,9 +332,20 @@ public class RequestBuilderView implements RequestSelectionListener {
         urlField.setPromptText("输入请求 URL (如 https://api.example.com/users)");
         urlField.getStyleClass().add("url-field");
         HBox.setHgrow(urlField, Priority.ALWAYS);
-        // URL 失焦时解析查询参数填充到 Params 表格
+        // URL 聚焦 / 失焦时解析查询参数填充到 Params 表格。
+        // 仅当"获得焦点后文本确实被改动过"才在失焦时做 URL→表 同步:
+        // 以聚焦瞬间的文本为基线 (focusText), 失焦时若当前文本与之不同才同步。
+        // 若用户只是点进 URL 框又点出去 (没改内容), 不触发同步 —— 否则会按 URL 现存的
+        // query 清空表里那些"在表里但不在 URL"的行 (Params 表是请求参数的唯一权威源,
+        // 这类行可能正是用户有意保留的禁用行), 导致加载进来的请求在用户仅聚焦 URL 后
+        // 再点发送/保存时参数被永久清空。
         urlField.focusedProperty().addListener((obs, old, focused) -> {
-            if (!focused) syncUrlToParams();
+            if (focused) {
+                // 记录聚焦时的文本作为基线
+                urlFocusBaseline = urlField.getText();
+            } else if (urlFocusBaseline != urlField.getText()) {
+                syncUrlToParams();
+            }
         });
         // URL 文本变化时刷新 Cookie 预览 (覆盖用户输入与程序化 setText, 如加载请求/历史)
         urlField.textProperty().addListener((obs, old, newVal) -> updateCookiePreview(newVal));
@@ -429,29 +478,50 @@ public class RequestBuilderView implements RequestSelectionListener {
      * @param url 当前请求 URL (可为 null 或空)
      */
     public void updateCookiePreview(String url) {
-        String cookieValue = null;
-        try {
-            if (cookieService != null && url != null && !url.isBlank()) {
-                cookieValue = cookieService.getCookiesForUrl(url);
+        final String u = (url != null ? url : "").trim();
+        // URL 为空: 无 Cookie 可匹配, 直接在 FX 线程更新 (无 IO)
+        if (u.isEmpty() || cookieService == null) {
+            if (cookiePreviewLabel != null) {
+                cookiePreviewLabel.setText("Cookies: 无");
             }
-        } catch (Exception e) {
-            log.warn("刷新 Cookie 预览失败", e);
-            cookieValue = null;
+            return;
         }
-        final String text;
+        // 磁盘读取移出 JavaFX Application Thread: 本方法在 URL 输入框每次键击时被调用,
+        // 直接在 FX 线程做磁盘 IO (CookieService 从磁盘加载) 会导致快速输入时卡顿。
+        // 提交到守护执行器, 用序号丢弃过期结果, 仅最新 URL 的查询回写 UI。
+        final long seq = cookiePreviewSeq.incrementAndGet();
+        cookiePreviewExecutor.submit(() -> {
+            String cookieValue = null;
+            try {
+                cookieValue = cookieService.getCookiesForUrl(u);
+            } catch (Exception e) {
+                log.warn("刷新 Cookie 预览失败", e);
+            }
+            // 期间已有更新请求: 丢弃本次过期结果, 不回写 UI
+            if (seq != cookiePreviewSeq.get()) {
+                return;
+            }
+            final String cv = (cookieValue != null && !cookieValue.isEmpty()) ? cookieValue : null;
+            Platform.runLater(() -> applyCookiePreview(cv));
+        });
+    }
+
+    /** 把 Cookie 预览文本写入标签 (在 FX 线程调用) */
+    private void applyCookiePreview(String cookieValue) {
+        if (cookiePreviewLabel == null) {
+            return;
+        }
         if (cookieValue == null || cookieValue.isEmpty()) {
-            text = "Cookies: 无";
-        } else {
-            int count = cookieValue.split("; ").length;
-            String full = "Cookies: " + count + " 个 (" + cookieValue + ")";
-            if (full.length() > 80) {
-                full = full.substring(0, 77) + "...";
-            }
-            text = full;
+            cookiePreviewLabel.setText("Cookies: 无");
+            return;
         }
-        if (cookiePreviewLabel != null) {
-            cookiePreviewLabel.setText(text);
+        // 按 "; " 计数: 有 n 个 "; " 分隔符则有 n+1 个 Cookie (旧实现 split 少算 1)
+        int count = cookieValue.split("; ").length + 1;
+        String full = "Cookies: " + count + " 个 (" + cookieValue + ")";
+        if (full.length() > 80) {
+            full = full.substring(0, 77) + "...";
         }
+        cookiePreviewLabel.setText(full);
     }
 
     // ==================== 文本模式 (表格 ↔ 文本切换) ====================
@@ -777,6 +847,25 @@ public class RequestBuilderView implements RequestSelectionListener {
     }
 
     /**
+     * Body / Auth 类型切换后, 清理 {@link #disabledAutoHeaderKeys} 中已不再属于
+     * 当前有效配置的自动头 key。
+     * <p>
+     * 自动头集合由 Body(推导 Content-Type)与 Auth(派生 Authorization)共同决定。
+     * 若切换后不清理, 上一个请求里"取消勾选"的自动头(如 raw 时的 content-type)
+     * 会残留在集合中, 继续作为 disabled Header 混入后续不相关请求的发送头,
+     * 造成无关请求的自动头被无故取消。
+     * <p>
+     * 仅按当前有效配置计算有效 key, 移除不在其中的条目; 属于当前配置的条目保留。
+     * 该方法幂等, 在 {@link #loadConfigToUI(RequestConfig)} 的切换序列末尾调用
+     * 不影响其还原的禁用状态(此时有效配置与所加载请求一致)。
+     */
+    private void pruneDisabledAutoHeaders() {
+        if (defaultHeaderProvider == null) return;
+        Set<String> current = computeAutoHeaderKeysLower(collectConfig());
+        disabledAutoHeaderKeys.removeIf(k -> !current.contains(k));
+    }
+
+    /**
      * 计算给定配置在保存时对应的自动头 key 集合(小写)。
      * <p>
      * 用于 loadConfigToUI 时区分"取消自动头"的 disabled 行与普通用户头:
@@ -959,24 +1048,37 @@ public class RequestBuilderView implements RequestSelectionListener {
             }
         }
         // body 类型变化时刷新自动头
+        pruneDisabledAutoHeaders();
         updateAutoHeaders();
     }
 
-    /** binary 文件选择 — 读取为 Base64 存储,仅显示文件名 */
+    /**
+     * binary 文件选择 — 读取为 Base64 存储,仅显示文件名。
+     * <p>文件可能较大, {@code Files.readAllBytes + Base64} 移到后台线程,
+     * 避免阻塞 JavaFX Application Thread; UI 字段在回主线程后统一设置。</p>
+     */
     private void chooseBinaryFile() {
         FileChooser fc = new FileChooser();
         File file = fc.showOpenDialog(root.getScene().getWindow());
         if (file != null) {
-            try {
-                binaryFileContent = readFileAsBase64(file);
-                binaryFileName = file.getName();
-                binaryFilePath = file.getAbsolutePath();
-                if (binaryFileLabel != null) {
-                    binaryFileLabel.setText(binaryFileName);
+            updateStatus("读取文件: " + file.getName() + " ...");
+            final File f = file;
+            cookiePreviewExecutor.submit(() -> {
+                try {
+                    final String content = readFileAsBase64(f);
+                    Platform.runLater(() -> {
+                        binaryFileContent = content;
+                        binaryFileName = f.getName();
+                        binaryFilePath = f.getAbsolutePath();
+                        if (binaryFileLabel != null) {
+                            binaryFileLabel.setText(binaryFileName);
+                        }
+                        updateStatus(null);
+                    });
+                } catch (Exception ex) {
+                    Platform.runLater(() -> updateStatus("读取文件失败: " + ex.getMessage()));
                 }
-            } catch (Exception ex) {
-                updateStatus("读取文件失败: " + ex.getMessage());
-            }
+            });
         }
     }
 
@@ -1050,6 +1152,7 @@ public class RequestBuilderView implements RequestSelectionListener {
             }
         }
         // auth 类型变化时刷新自动头
+        pruneDisabledAutoHeaders();
         updateAutoHeaders();
     }
 
@@ -1058,9 +1161,11 @@ public class RequestBuilderView implements RequestSelectionListener {
     /**
      * 解析 URL 查询字符串, 同步到 Params 表格 (URL → 表 方向的实时镜像)。
      * <p>
-     * 无损合并: 表内已有的行按 key 原地更新 value/enabled (保留行序与 description),
-     * URL 中新增的 key 追加为新行, 表里多出且未在 URL 出现的 key 予以移除
-     * (URL query 与 Params 表是双向同步的同一份数据, 改 URL 时表跟着变)。
+     * 无损合并: 表内已有的行按 key 原地更新 value 并重新启用 (保留行序与 description),
+     * URL 中新增的 key 追加为新行, 表里多出且未在 URL 出现的 key 行**不再删除, 改为置为禁用** ——
+     * 因为 Params 表是本工具请求参数的唯一权威源, 行是用户有意定义的数据; 若因编辑 URL
+     * 而删掉某个键, 用户就无法再恢复/重新启用它。改为禁用 (不发送) 既反映了 "URL 中已没有该键"
+     * 的事实, 又保留了行供用户随时重新勾选, 是非破坏性的双向镜像。
      */
     private void syncUrlToParams() {
         syncingUrlParams = true;
@@ -1090,13 +1195,16 @@ public class RequestBuilderView implements RequestSelectionListener {
                 }
             }
 
-            // 1. 移除表里 URL 中已不存在的 key 行 (保留表序)
-            paramsData.removeIf(row -> {
+            // 1. 表里 URL 中已不存在的 key 行: 不删除, 置为禁用 (见方法注释)。
+            //    删除会丢失用户有意保留的行; 禁用既反映 "URL 无此键" 又保留行可重新勾选。
+            for (KeyValueRow row : paramsData) {
                 String k = row.getKey();
-                if (k == null || k.isEmpty()) return false; // 空 key 行保留, 供用户继续输入
-                return !keyToValue.containsKey(k.toLowerCase());
-            });
-            // 2. 表内已有行: 原地更新 value/enabled (保留行序与 description)
+                if (k == null || k.isEmpty()) continue; // 空 key 行保留, 供用户继续输入
+                if (!keyToValue.containsKey(k.toLowerCase())) {
+                    row.setEnabled(false);
+                }
+            }
+            // 2. 表内已有行: 对 URL 中存在的 key 原地更新 value 并重新启用 (保留行序与 description)
             for (KeyValueRow row : paramsData) {
                 String k = row.getKey();
                 if (k == null || k.isEmpty()) continue;
@@ -1137,6 +1245,10 @@ public class RequestBuilderView implements RequestSelectionListener {
     /** 根据启用的 Params 行反向构建 URL 查询字符串 */
     private void syncParamsToUrl() {
         if (syncingUrlParams) return;
+        // 用户正在 URL 框内输入时, 反向写回 URL 会覆盖其正在键入的内容
+        // (如 URL 框获得焦点且光标在其中时, 修改表会触发本方法)。此时跳过写回,
+        // 等失焦后由 {@code urlField.focusedProperty} 监听器统一处理 URL↔表 的同步。
+        if (urlField.isFocused()) return;
         String url = urlField.getText();
         String baseUrl;
         String fragment = "";
@@ -1206,6 +1318,11 @@ public class RequestBuilderView implements RequestSelectionListener {
 
     /** 将合并后的 RequestConfig 加载到 UI */
     private void loadConfigToUI(RequestConfig config) {
+        // 保存超时快照: 本视图无超时控件, 但 collectConfig 重建 config 时若不回写会丢弃它
+        loadedConnectTimeoutMs = config.getConnectTimeoutMs();
+        loadedReadTimeoutMs = config.getReadTimeoutMs();
+        loadedCallTimeoutMs = config.getCallTimeoutMs();
+
         methodCombo.setValue(config.getMethod());
         urlField.setText(config.getUrl());
         // 恢复"自动重定向"复选框(与 curl 默认一致, 未显式设置时不勾选)
@@ -1258,13 +1375,16 @@ public class RequestBuilderView implements RequestSelectionListener {
                 binaryFileContent = body.getFileContent();
                 binaryFileName = body.getFileName();
             }
+            // 先清空旧的 form 行, 再按类型填充: form-data / urlencoded 共用同一张
+            // formDataTable, 若不在非 form 分支也清空, 上一个请求的 form 行会在切换到
+            // raw/binary/none 后残留并随请求发出 (stale form rows leak)
+            formDataData.clear();
             switchBodyType(body.getType());
             if ("raw".equals(body.getType())) {
                 rawTypeCombo.setValue(body.getRawType() != null ? body.getRawType() : "text");
                 rawBodyArea.setText(body.getContent() != null ? body.getContent() : "");
                 rawContentTypeField.setText(body.getRawContentType() != null ? body.getRawContentType() : "");
             } else if ("form-data".equals(body.getType()) || "x-www-form-urlencoded".equals(body.getType())) {
-                formDataData.clear();
                 for (FormItem item : body.getFormItems()) {
                     FormDataRow row = new FormDataRow(
                             item.getKey(),
@@ -1412,6 +1532,11 @@ public class RequestBuilderView implements RequestSelectionListener {
 
         // 跳过证书校验 (对应 curl -k)
         config.setInsecure(insecureCheckBox != null && insecureCheckBox.isSelected());
+
+        // 回写加载进来的超时快照 (本视图无超时控件, 否则此处新建的 config 会丢失加载时的超时)
+        config.setConnectTimeoutMs(loadedConnectTimeoutMs);
+        config.setReadTimeoutMs(loadedReadTimeoutMs);
+        config.setCallTimeoutMs(loadedCallTimeoutMs);
 
         return config;
     }
@@ -1742,19 +1867,29 @@ public class RequestBuilderView implements RequestSelectionListener {
         return Base64.getEncoder().encodeToString(bytes);
     }
 
-    /** form-data 文件选择 — 读取 Base64 存储,显示文件名 */
+    /**
+     * form-data 文件选择 — 读取 Base64 存储,显示文件名。
+     * <p>同 {@link #chooseBinaryFile()}: 文件读取移到后台线程,行字段回主线程后设置。</p>
+     */
     private void chooseFormDataFile(FormDataRow row) {
         if (row == null) return;
         FileChooser fc = new FileChooser();
         File file = fc.showOpenDialog(root.getScene().getWindow());
         if (file != null) {
-            try {
-                row.setFileContent(readFileAsBase64(file));
-                row.setFileName(file.getName());
-                row.setValue("");
-            } catch (Exception ex) {
-                updateStatus("读取文件失败: " + ex.getMessage());
-            }
+            final File f = file;
+            final FormDataRow r = row;
+            cookiePreviewExecutor.submit(() -> {
+                try {
+                    final String content = readFileAsBase64(f);
+                    Platform.runLater(() -> {
+                        r.setFileContent(content);
+                        r.setFileName(f.getName());
+                        r.setValue("");
+                    });
+                } catch (Exception ex) {
+                    Platform.runLater(() -> updateStatus("读取文件失败: " + ex.getMessage()));
+                }
+            });
         }
     }
 
@@ -1901,8 +2036,10 @@ public class RequestBuilderView implements RequestSelectionListener {
                 String selected = variableListView.getSelectionModel().getSelectedItem();
                 if (selected != null) {
                     insertVariableCompletion(selected);
+                    e.consume(); // 有选中项: 插入候选并吞掉回车
+                } else {
+                    hideVariablePopup(); // 无选中项: 关闭弹窗, 不吞事件
                 }
-                e.consume();
             } else if (code == KeyCode.ESCAPE) {
                 hideVariablePopup();
                 e.consume();
@@ -1936,8 +2073,12 @@ public class RequestBuilderView implements RequestSelectionListener {
                 String selected = variableListView.getSelectionModel().getSelectedItem();
                 if (selected != null) {
                     insertVariableCompletion(selected);
+                    e.consume(); // 有选中项: 插入候选并吞掉回车
+                } else {
+                    // 无选中项: 不吞事件, 让 Enter 按输入框原本语义执行
+                    // (URL 框=发送请求, raw body=换行), 只关闭补全弹窗
+                    hideVariablePopup();
                 }
-                e.consume();
             } else if (code == KeyCode.UP || code == KeyCode.DOWN) {
                 int size = variableListView.getItems().size();
                 if (size > 0) {

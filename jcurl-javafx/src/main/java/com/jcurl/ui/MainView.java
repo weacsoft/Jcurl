@@ -14,6 +14,7 @@ import com.jcurl.ui.event.RequestSelectionListener;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
+import javafx.application.Platform;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
@@ -85,6 +86,10 @@ public class MainView {
     private Scene scene;
     private boolean darkTheme = true;
 
+    /** 后台 IO 线程(单线程守护): 导入/导出/清空历史等磁盘读写在后台执行,
+     * 完成后经 {@link javafx.application.Platform#runLater} 回 FX 线程更新界面。 */
+    private final java.util.concurrent.ExecutorService ioExecutor;
+
     public MainView(JsonStoreService storeService,
                     CollectionTreeView collectionTreeView,
                     RequestBuilderView requestBuilderView,
@@ -119,6 +124,11 @@ public class MainView {
         this.pluginManagerDialog = pluginManagerDialog;
         this.historyService = historyService;
         this.environmentService = environmentService;
+        this.ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "main-view-io");
+            t.setDaemon(true);
+            return t;
+        });
         buildView();
     }
 
@@ -256,20 +266,38 @@ public class MainView {
         Menu editMenu = new Menu("编辑");
         MenuItem clearHistoryItem = new MenuItem("清空历史记录");
         clearHistoryItem.setOnAction(e -> {
-            try {
-                historyService.clearHistory();
-                historyView.refresh();
-                updateStatus("已清空历史记录");
-            } catch (Exception ex) {
-                showError("清空历史失败: " + ex.getMessage());
-            }
+            // 清空(磁盘写)放后台, 完成后回 FX 线程刷新历史与状态
+            ioExecutor.execute(() -> {
+                try {
+                    historyService.clearHistory();
+                } catch (Exception ex) {
+                    final String msg = ex.getMessage();
+                    Platform.runLater(() -> showError("清空历史失败: " + msg));
+                    return;
+                }
+                Platform.runLater(() -> {
+                    historyView.refresh();
+                    updateStatus("已清空历史记录");
+                });
+            });
         });
 
         MenuItem clearCookiesItem = new MenuItem("清空当前集合 Cookie");
         clearCookiesItem.setOnAction(e -> {
-            cookieService.clearAll();
-            updateCookieCount();
-            updateStatus("已清空当前集合的 Cookie");
+            // 清空(磁盘写)放后台, 完成后回 FX 线程更新计数与状态
+            ioExecutor.execute(() -> {
+                try {
+                    cookieService.clearAll();
+                } catch (Exception ex) {
+                    final String msg = ex.getMessage();
+                    Platform.runLater(() -> showError("清空 Cookie 失败: " + msg));
+                    return;
+                }
+                Platform.runLater(() -> {
+                    updateCookieCount();
+                    updateStatus("已清空当前集合的 Cookie");
+                });
+            });
         });
 
         editMenu.getItems().addAll(clearHistoryItem, clearCookiesItem);
@@ -460,35 +488,49 @@ public class MainView {
             File file = fileChooser.showOpenDialog(root.getScene().getWindow());
             if (file == null) return;
 
-            try {
-                String content = Files.readString(file.toPath());
-                switch (format) {
-                    case "Postman v2.1" -> {
-                        Collection col = importExportService.importPostmanV21(content);
-                        collectionService.saveCollection(col);
-                        collectionTreeView.refresh();
-                        updateStatus("已导入 Postman 集合: " + col.getName());
-                    }
-                    case "OpenAPI 3.0" -> {
-                        List<Collection> cols = importExportService.importOpenApi30(content);
-                        for (Collection c : cols) {
-                            collectionService.saveCollection(c);
+            final String fmt = format;
+            final java.nio.file.Path filePath = file.toPath();
+            // 读文件 + 解析 + 写集合全部在后台线程, 完成后回 FX 线程刷新树与状态
+            ioExecutor.execute(() -> {
+                try {
+                    String content = Files.readString(filePath);
+                    switch (fmt) {
+                        case "Postman v2.1" -> {
+                            Collection col = importExportService.importPostmanV21(content);
+                            collectionService.saveCollection(col);
+                            final String name = col.getName();
+                            Platform.runLater(() -> {
+                                collectionTreeView.refresh();
+                                updateStatus("已导入 Postman 集合: " + name);
+                            });
                         }
-                        collectionTreeView.refresh();
-                        updateStatus("已导入 " + cols.size() + " 个 OpenAPI 集合");
+                        case "OpenAPI 3.0" -> {
+                            List<Collection> cols = importExportService.importOpenApi30(content);
+                            for (Collection c : cols) {
+                                collectionService.saveCollection(c);
+                            }
+                            final int n = cols.size();
+                            Platform.runLater(() -> {
+                                collectionTreeView.refresh();
+                                updateStatus("已导入 " + n + " 个 OpenAPI 集合");
+                            });
+                        }
+                        case "cURL" -> {
+                            var request = importExportService.importCurl(content);
+                            Collection col = collectionService.createCollection("cURL 导入");
+                            collectionService.addRequest(col, null, request.getName(), request.getMethod(), request.getUrl());
+                            Platform.runLater(() -> {
+                                collectionTreeView.refresh();
+                                updateStatus("已从 cURL 导入请求");
+                            });
+                        }
                     }
-                    case "cURL" -> {
-                        var request = importExportService.importCurl(content);
-                        Collection col = collectionService.createCollection("cURL 导入");
-                        collectionService.addRequest(col, null, request.getName(), request.getMethod(), request.getUrl());
-                        collectionTreeView.refresh();
-                        updateStatus("已从 cURL 导入请求");
-                    }
+                } catch (Exception e) {
+                    log.error("导入失败", e);
+                    final String msg = e.getMessage();
+                    Platform.runLater(() -> showError("导入失败: " + msg));
                 }
-            } catch (Exception e) {
-                log.error("导入失败", e);
-                showError("导入失败: " + e.getMessage());
-            }
+            });
         });
     }
 

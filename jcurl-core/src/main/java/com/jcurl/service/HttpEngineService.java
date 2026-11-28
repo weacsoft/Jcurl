@@ -487,7 +487,9 @@ public class HttpEngineService {
 
         switch (auth.getType()) {
             case "basic":
-                String credential = auth.getUsername() + ":" + (auth.getPassword() != null ? auth.getPassword() : "");
+                String user = auth.getUsername() != null ? auth.getUsername() : "";
+                String pass = auth.getPassword() != null ? auth.getPassword() : "";
+                String credential = user + ":" + pass;
                 String encoded = Base64.getEncoder().encodeToString(credential.getBytes(StandardCharsets.UTF_8));
                 builder.header("Authorization", "Basic " + encoded);
                 break;

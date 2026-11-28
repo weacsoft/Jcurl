@@ -140,6 +140,12 @@ public class PluginManager {
      */
     public void loadPlugin(Path sourceFile) throws Exception {
         String pluginId = pluginIdFromFile(sourceFile);
+
+        // 先卸载旧版本(如果存在): 避免同 ID 重复加载时扩展实例在注册表中重复注册、旧 ClassLoader 泄漏
+        if (plugins.containsKey(pluginId)) {
+            unloadPlugin(pluginId);
+        }
+
         String sourceCode = new String(Files.readAllBytes(sourceFile));
         String cleanedCode = stripComments(sourceCode);
 

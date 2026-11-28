@@ -6,6 +6,7 @@ import com.jcurl.model.FolderNode;
 import com.jcurl.model.RequestNode;
 import com.jcurl.service.CollectionService;
 import com.jcurl.ui.event.RequestSelectionListener;
+import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.ClipboardContent;
@@ -38,6 +39,10 @@ public class CollectionTreeView {
 
     private final CollectionService collectionService;
 
+    /** 后台 IO 线程(单线程守护): 集合列表磁盘读取在后台执行, 完成后再回 FX 线程重建树,
+     * 避免在增删/重命名/移动/拖拽后于 FX 线程做整盘读取阻塞界面。 */
+    private final java.util.concurrent.ExecutorService ioExecutor;
+
     /** 请求选中回调(由请求构建器设置) */
     private RequestSelectionListener selectionListener;
 
@@ -58,6 +63,11 @@ public class CollectionTreeView {
 
     public CollectionTreeView(CollectionService collectionService) {
         this.collectionService = collectionService;
+        this.ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "collection-tree-io");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     /** 设置请求选中监听器 */
@@ -273,21 +283,31 @@ public class CollectionTreeView {
         }
     }
 
-    /** 从磁盘加载所有集合并刷新树 */
+    /**
+     * 从磁盘加载所有集合并刷新树。
+     * <p>
+     * 整盘读取 {@code listCollections()} 放在后台线程, 重建树节点回到 FX 线程,
+     * 避免每次增删/重命名/移动/拖拽后在 FX 线程阻塞。
+     */
     public void refresh() {
-        // 保存当前展开与选中状态
+        // 保存当前展开与选中状态 (FX 线程)
         saveExpansionState();
 
-        rootItem.getChildren().clear();
-
-        List<Collection> collections = collectionService.listCollections();
-        for (Collection collection : collections) {
-            TreeItem<TreeNodeData> collectionItem = buildCollectionNode(collection);
-            rootItem.getChildren().add(collectionItem);
-        }
-
-        // 恢复展开与选中状态
-        restoreExpansionState();
+        // 后台读取磁盘
+        ioExecutor.execute(() -> {
+            List<Collection> collections = collectionService.listCollections();
+            final List<Collection> loaded = collections;
+            // 回到 FX 线程重建树
+            Platform.runLater(() -> {
+                rootItem.getChildren().clear();
+                for (Collection collection : loaded) {
+                    TreeItem<TreeNodeData> collectionItem = buildCollectionNode(collection);
+                    rootItem.getChildren().add(collectionItem);
+                }
+                // 恢复展开与选中状态
+                restoreExpansionState();
+            });
+        });
     }
 
     // ==================== 树构建 ====================

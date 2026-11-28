@@ -447,6 +447,12 @@ public class MainFrame extends JFrame {
     // ==================== 发送 / 取消请求 ====================
 
     private void sendRequest() {
+        // 发送中 (上一次请求尚未返回) 时直接忽略: 发送按钮虽已被禁用,
+        // 但 URL 字段回车 与 Ctrl+Enter 快捷键不经过按钮, 直接调用本方法,
+        // 无此守卫会导致并发重复发送
+        if (sending) {
+            return;
+        }
         // 发送前: 若 URL 的 query 相对参数表有新变更, 先同步到表 (表为发送权威源)
         requestPanel.syncParamsFromUrl(urlField.getText());
 
@@ -523,7 +529,10 @@ public class MainFrame extends JFrame {
     /**
      * 切换发送/取消按钮的可用状态。
      */
+    private volatile boolean sending = false;
+
     private void setSending(boolean sending) {
+        this.sending = sending;
         sendButton.setEnabled(!sending);
         cancelButton.setEnabled(sending);
     }

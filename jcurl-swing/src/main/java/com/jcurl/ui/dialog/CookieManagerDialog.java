@@ -47,9 +47,14 @@ import java.util.Map;
  */
 public class CookieManagerDialog extends JDialog {
 
-    private static final String[] COLUMN_NAMES = {"Name", "Value", "Path", "Expiry", "Secure", "HttpOnly"};
+    /**
+     * 表格列定义。第 7 列 (Domain) 用于在「全部」视图下保存每行所属的域名——
+     * {@link #toRow} 始终把 domain 作为第 7 个值写入, 该列在界面上隐藏 (见 {@link #createRightPanel} 置 0 宽),
+     * 仅用于保存时按行归属域名。单域名视图下该列值恒等于选中域名。
+     */
+    private static final String[] COLUMN_NAMES = {"Name", "Value", "Path", "Expiry", "Secure", "HttpOnly", "Domain"};
     private static final Class<?>[] COLUMN_CLASSES = {String.class, String.class, String.class,
-            String.class, Boolean.class, Boolean.class};
+            String.class, Boolean.class, Boolean.class, String.class};
 
     private final CookieService cookieService;
     private final Runnable onModified;
@@ -178,6 +183,9 @@ public class CookieManagerDialog extends JDialog {
         cookieTable = new JTable(tableModel);
         cookieTable.setAutoCreateRowSorter(true);
         cookieTable.setRowHeight(24);
+        // Domain 列仅用于「全部」视图下保存时按行归属域名, 界面上隐藏 (置 0 宽), 可见布局不变
+        cookieTable.getColumnModel().getColumn(6).setPreferredWidth(0);
+        cookieTable.getColumnModel().getColumn(6).setMaxWidth(0);
 
         panel.add(new JLabel("Cookie 明细 (可直接编辑后点保存)"), BorderLayout.NORTH);
         panel.add(new JScrollPane(cookieTable), BorderLayout.CENTER);
@@ -193,7 +201,19 @@ public class CookieManagerDialog extends JDialog {
         editBar.add(hint, "grow, wrap");
 
         addRow.addActionListener(e -> {
-            tableModel.addRow(new Object[]{"", "", "/", "", Boolean.FALSE, Boolean.FALSE});
+            String domain;
+            if (selectedDomain != null) {
+                domain = selectedDomain;
+            } else {
+                // 「全部」视图下新行必须显式指定归属域名 (Domain 列隐藏, 不能直接编辑), 否则保存会失败
+                domain = JOptionPane.showInputDialog(CookieManagerDialog.this,
+                        "输入该 Cookie 所属的域名:", "新增行", JOptionPane.PLAIN_MESSAGE);
+                if (domain == null || domain.trim().isEmpty()) {
+                    return;
+                }
+                domain = domain.trim();
+            }
+            tableModel.addRow(new Object[]{"", "", "/", "", Boolean.FALSE, Boolean.FALSE, domain});
         });
         deleteRow.addActionListener(e -> deleteSelectedTableRows());
         saveBtn.addActionListener(e -> {
@@ -345,6 +365,10 @@ public class CookieManagerDialog extends JDialog {
         try {
             return expiryFormat.parse(str.trim()).getTime();
         } catch (Exception e) {
+            // 解析失败不能静默归零为 Session cookie: 回显警告, 提醒用户格式应为 yyyy-MM-dd HH:mm:ss
+            JOptionPane.showMessageDialog(this,
+                    "Expiry 无法解析: \"" + str + "\" (应为 yyyy-MM-dd HH:mm:ss 或 Session), 已按 Session 处理。",
+                    "Expiry 格式错误", JOptionPane.WARNING_MESSAGE);
             return 0;
         }
     }

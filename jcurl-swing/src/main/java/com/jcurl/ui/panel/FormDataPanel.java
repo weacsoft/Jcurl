@@ -41,11 +41,13 @@ import java.util.Map;
  * 选择 File 类型后, 可通过底部 Browse 按钮选择文件。
  * <p>
  * 文本模式格式:
- * - 每行一个键值对, 用冒号分割 (英文 : 或中文 ：)
+ * - 每行一个键值对, 用<b>第一个</b>冒号分割 (英文 : 或中文 ：); 冒号后其余部分整体作为 value
+ *   (因此 value 含冒号, 如 Windows 盘符路径 {@code C:\x}, 不会被二次拆分)
+ * - 文件类型行在行尾附 {@code [file]} 标记; 无标记视为文本行
  * - 以 # 开头的行视为禁用 (enabled=false)
  * - 空行跳过
- * - 文本模式下所有条目默认为 Text 类型; 若 value 形如路径 (/xxx、C:\xxx、D:\xxx),
- *   切换回表格时自动识别为 File 类型
+ * - 切换回表格时: 带 [file] 标记的行恢复为文件类型; 无标记的行若 value 形如路径
+ *   (/xxx、C:\xxx 等) 则自动识别为文件类型, 否则为文本类型
  * <p>
  * 数据以 JSON 数组格式存储, 与 HttpEngineService 的 form-data 解析格式兼容:
  * {@code [{"key":"k1","value":"v1","type":"text"},{"key":"k2","value":"/path","type":"file"}]}
@@ -412,7 +414,13 @@ public class FormDataPanel extends JPanel {
             if (!enabled) {
                 sb.append("# ");
             }
-            sb.append(key.trim()).append(": ").append(value != null ? value : "").append("\n");
+            sb.append(key.trim()).append(": ").append(value != null ? value : "");
+            // 文件类型行: 行尾附 [file] 标记, 使类型信息在文本模式往返中不丢失;
+            // 文本行不加标记, 保持可读
+            if ("file".equals(part.get("type"))) {
+                sb.append(" [file]");
+            }
+            sb.append("\n");
         }
         return sb.toString();
     }
@@ -458,6 +466,8 @@ public class FormDataPanel extends JPanel {
             String key;
             String value;
             if (colonIdx >= 0) {
+                // 只按第一个冒号切分: 冒号后其余部分整体作为 value,
+                // 避免 Windows 盘符路径 "C:\x" 在盘符冒号处被二次拆分
                 key = trimmed.substring(0, colonIdx).trim();
                 value = trimmed.substring(colonIdx + 1).trim();
             } else {
@@ -470,7 +480,15 @@ public class FormDataPanel extends JPanel {
                 continue;
             }
 
-            String type = looksLikeFilePath(value) ? "file" : "text";
+            // 行尾 [file] 标记: 优先使用它还原类型, 避免 text/file 在文本往返中互相错判
+            String type = null;
+            if (value.endsWith("[file]")) {
+                type = "file";
+                value = value.substring(0, value.length() - "[file]".length()).trim();
+            }
+            if (type == null) {
+                type = looksLikeFilePath(value) ? "file" : "text";
+            }
             Map<String, String> part = new HashMap<>();
             part.put("key", key);
             part.put("value", value);

@@ -124,13 +124,16 @@ public class JavaSourceCompiler {
                 Thread.currentThread().getContextClassLoader());
     }
 
-    /** 构建编译选项:包含当前 classpath */
+    /**
+     * 构建编译选项:包含当前 classpath。
+     * <p>
+     * 不指定 -source/-target:让 javac 使用运行 JVM 自身的语言级别。编译出的字节码
+     * 恰好由同一个 JVM 加载(经 InMemoryClassLoader),因此天然可运行,且在 JDK 8 / 11 / 17 / 21
+     * 各宿主上都能编译。若硬编码 -source 17,JDK 8/9-16 宿主的 javac 会报
+     * "invalid source release: 17",导致源码插件在这些平台上完全无法编译。
+     */
     private List<String> buildCompileOptions() {
         List<String> options = new ArrayList<>();
-        options.add("-source");
-        options.add("17");
-        options.add("-target");
-        options.add("17");
         options.add("-encoding");
         options.add("UTF-8");
         options.add("-classpath");

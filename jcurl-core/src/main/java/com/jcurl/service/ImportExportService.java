@@ -361,8 +361,16 @@ public class ImportExportService {
             "(?:-H|--header)\\s+['\"]([^'\"]+)['\"]");
     private static final Pattern CURL_METHOD_PATTERN = Pattern.compile(
             "(?:-X|--request)\\s+(\\w+)");
+    /**
+     * cURL -d/--data/--data-raw 的取值。支持两种写法:
+     * <ul>
+     *   <li>带引号: -d 'a b c' / -d "x&y" → group(1)=引号, group(2)=引号内内容</li>
+     *   <li>不带引号: -d a=1&b=2 → group(3)=连续非空白串</li>
+     * </ul>
+     * 引号分支优先:若 -d 后首个字符是引号则按引号内容匹配(允许含空白),否则按非空白串匹配。
+     */
     private static final Pattern CURL_DATA_PATTERN = Pattern.compile(
-            "(?:-d|--data|--data-raw)\\s+(['\"])([\\s\\S]+?)\\1");
+            "(?:-d|--data|--data-raw)\\s+(?:(['\"])([\\s\\S]+?)\\1|(\\S+))");
 
     /**
      * 导入 cURL 命令为 RequestNode。
@@ -426,9 +434,9 @@ public class ImportExportService {
             }
         }
 
-        // 解析 Body
+        // 解析 Body (引号内取 group(2),不带引号取 group(3))
         if (hasData) {
-            String data = dataMatcher.group(2);
+            String data = dataMatcher.group(2) != null ? dataMatcher.group(2) : dataMatcher.group(3);
             RequestBody body = request.getBody();
             body.setType("raw");
             body.setContent(data);

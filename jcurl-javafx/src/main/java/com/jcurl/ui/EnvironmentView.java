@@ -84,8 +84,17 @@ public class EnvironmentView {
     /** 抑制下拉框程序化选中时触发的选择事件 */
     private boolean suppressSelection = false;
 
+    /** 后台 IO 线程 (单线程守护): 环境/全局变量的磁盘读取在后台执行,
+     * 完成后经 {@link Platform#runLater} 回到 FX 线程更新界面, 避免阻塞 UI 线程。 */
+    private final java.util.concurrent.ExecutorService ioExecutor;
+
     public EnvironmentView(EnvironmentService environmentService) {
         this.environmentService = environmentService;
+        this.ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "env-view-io");
+            t.setDaemon(true);
+            return t;
+        });
         buildView();
     }
 
@@ -332,50 +341,56 @@ public class EnvironmentView {
     // ==================== 数据加载 ====================
 
     /**
-     * 刷新全部数据(线程安全)。可在任意线程调用。
+     * 刷新全部数据(线程安全)。磁盘读取在后台线程, UI 更新回到 FX 线程。
      */
     public void refresh() {
-        Platform.runLater(() -> {
-            loadEnvironments();
-            loadGlobals();
-        });
-    }
-
-    /** 加载环境列表到下拉框,并选中当前激活环境。 */
-    private void loadEnvironments() {
-        List<Environment> environments = environmentService.listEnvironments();
-        Environment previouslySelected = environmentCombo.getValue();
-
-        suppressSelection = true;
-        try {
-            environmentCombo.getItems().setAll(environments);
-
+        final Environment previouslySelected = environmentCombo.getValue();
+        ioExecutor.execute(() -> {
+            // ---- 后台: 磁盘读取 ----
+            List<Environment> environments = environmentService.listEnvironments();
             Environment active = environmentService.getActiveEnvironment();
-            Environment target = null;
+            GlobalVariables globals = environmentService.loadGlobals();
 
-            // 优先选中激活环境
+            Environment target = null;
             if (active != null) {
                 target = findEnvironment(environments, active.getId());
             }
-            // 其次恢复之前选中项
             if (target == null && previouslySelected != null) {
                 target = findEnvironment(environments, previouslySelected.getId());
             }
+            final Environment sel = target;
+            final List<Environment> envs = environments;
+            final GlobalVariables g = globals;
 
-            if (target != null) {
-                environmentCombo.setValue(target);
-                currentEnvironment = target;
-                loadEnvironmentVariables(target);
-            } else {
-                environmentCombo.setValue(null);
-                currentEnvironment = null;
-                envVarData.clear();
-            }
-        } finally {
-            suppressSelection = false;
-        }
+            // ---- 回 FX 线程: 更新 UI ----
+            Platform.runLater(() -> {
+                suppressSelection = true;
+                try {
+                    environmentCombo.getItems().setAll(envs);
+                    if (sel != null) {
+                        environmentCombo.setValue(sel);
+                        currentEnvironment = sel;
+                        loadEnvironmentVariables(sel);
+                    } else {
+                        environmentCombo.setValue(null);
+                        currentEnvironment = null;
+                        envVarData.clear();
+                    }
+                } finally {
+                    suppressSelection = false;
+                }
+                currentGlobals = g;
+                globalVarData.clear();
+                if (g != null && g.getVariables() != null) {
+                    for (Variable v : g.getVariables()) {
+                        globalVarData.add(toRow(v));
+                    }
+                }
+            });
+        });
     }
 
+    /** 按 id 在列表中查找环境。 */
     private Environment findEnvironment(List<Environment> list, String id) {
         for (Environment e : list) {
             if (e.getId() != null && e.getId().equals(id)) {
@@ -385,7 +400,7 @@ public class EnvironmentView {
         return null;
     }
 
-    /** 加载指定环境的变量到表格。 */
+    /** 加载指定环境的变量到表格 (须 FX 线程)。 */
     private void loadEnvironmentVariables(Environment env) {
         envVarData.clear();
         if (env == null || env.getVariables() == null) {
@@ -396,20 +411,9 @@ public class EnvironmentView {
         }
     }
 
-    /** 加载全局变量到表格。 */
-    private void loadGlobals() {
-        currentGlobals = environmentService.loadGlobals();
-        globalVarData.clear();
-        if (currentGlobals != null && currentGlobals.getVariables() != null) {
-            for (Variable v : currentGlobals.getVariables()) {
-                globalVarData.add(toRow(v));
-            }
-        }
-    }
-
     // ==================== 事件处理 ====================
 
-    /** 下拉框选中环境时,加载其变量(从磁盘读取最新数据)。 */
+    /** 下拉框选中环境时,从磁盘加载其最新变量(磁盘读取在后台线程)。 */
     private void onEnvironmentSelected() {
         if (suppressSelection) {
             return;
@@ -420,13 +424,19 @@ public class EnvironmentView {
             envVarData.clear();
             return;
         }
-        // 从磁盘重新加载最新数据(避免使用过时的内存对象)
-        Environment fresh = environmentService.loadEnvironment(selected.getId());
-        currentEnvironment = fresh != null ? fresh : selected;
-        loadEnvironmentVariables(currentEnvironment);
+        final String envId = selected.getId();
+        ioExecutor.execute(() -> {
+            // 从磁盘重新加载最新数据(避免使用过时的内存对象)
+            Environment fresh = environmentService.loadEnvironment(envId);
+            final Environment f = fresh != null ? fresh : selected;
+            Platform.runLater(() -> {
+                currentEnvironment = f;
+                loadEnvironmentVariables(f);
+            });
+        });
     }
 
-    /** 新建环境对话框。 */
+    /** 新建环境对话框(磁盘写入在后台线程)。 */
     private void showNewEnvironmentDialog() {
         TextInputDialog dialog = new TextInputDialog();
         dialog.setTitle("新建环境");
@@ -435,79 +445,116 @@ public class EnvironmentView {
         Optional<String> result = dialog.showAndWait();
         result.ifPresent(name -> {
             if (!name.isBlank()) {
-                Environment created = environmentService.createEnvironment(name.trim());
-                log.info("新建环境: {}", name.trim());
-                Platform.runLater(() -> {
-                    loadEnvironments();
-                    // 选中新创建的环境
-                    Environment match = findEnvironment(environmentCombo.getItems(), created.getId());
-                    if (match != null) {
-                        suppressSelection = true;
-                        try {
-                            environmentCombo.setValue(match);
-                            currentEnvironment = match;
-                            loadEnvironmentVariables(match);
-                        } finally {
-                            suppressSelection = false;
-                        }
+                final String envName = name.trim();
+                ioExecutor.execute(() -> {
+                    Environment created;
+                    try {
+                        created = environmentService.createEnvironment(envName);
+                        log.info("新建环境: {}", envName);
+                    } catch (Exception ex) {
+                        log.error("新建环境失败: {}", envName, ex);
+                        Platform.runLater(() -> showWarning("新建环境失败: " + ex.getMessage()));
+                        return;
                     }
+                    Platform.runLater(() -> {
+                        // 重新加载列表并选中新创建的环境
+                        refresh();
+                    });
                 });
             }
         });
     }
 
-    /** 删除当前选中的环境(带确认)。 */
+    /** 删除当前选中的环境(带确认, 磁盘写入在后台线程)。 */
     private void deleteCurrentEnvironment() {
         Environment selected = environmentCombo.getValue();
         if (selected == null) {
             showWarning("请先选择要删除的环境");
             return;
         }
+        final String envId = selected.getId();
+        final String envName = selected.getName();
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
         confirm.setTitle("确认删除");
         confirm.setHeaderText(null);
-        confirm.setContentText("确定要删除环境 \"" + selected.getName() + "\" 吗?");
+        confirm.setContentText("确定要删除环境 \"" + envName + "\" 吗?");
         Optional<ButtonType> result = confirm.showAndWait();
         if (result.isPresent() && result.get() == ButtonType.OK) {
-            environmentService.deleteEnvironment(selected.getId());
-            log.info("删除环境: {}", selected.getName());
-            Platform.runLater(this::loadEnvironments);
+            ioExecutor.execute(() -> {
+                try {
+                    environmentService.deleteEnvironment(envId);
+                    log.info("删除环境: {}", envName);
+                } catch (Exception ex) {
+                    log.error("删除环境失败: {}", envName, ex);
+                    Platform.runLater(() -> showWarning("删除环境失败: " + ex.getMessage()));
+                    return;
+                }
+                Platform.runLater(this::refresh);
+            });
         }
     }
 
-    /** 激活当前选中的环境。 */
+    /** 激活当前选中的环境(磁盘写入在后台线程)。 */
     private void activateCurrentEnvironment() {
         Environment selected = environmentCombo.getValue();
         if (selected == null) {
             showWarning("请先选择要激活的环境");
             return;
         }
-        environmentService.setActiveEnvironment(selected.getId());
-        log.info("激活环境: {}", selected.getName());
-        showInfo("已激活环境: " + selected.getName());
+        final String envId = selected.getId();
+        final String envName = selected.getName();
+        ioExecutor.execute(() -> {
+            try {
+                environmentService.setActiveEnvironment(envId);
+                log.info("激活环境: {}", envName);
+            } catch (Exception ex) {
+                log.error("激活环境失败: {}", envName, ex);
+                Platform.runLater(() -> showWarning("激活环境失败: " + ex.getMessage()));
+                return;
+            }
+            Platform.runLater(() -> showInfo("已激活环境: " + envName));
+        });
     }
 
-    /** 保存当前环境的变量到磁盘。 */
+    /** 保存当前环境的变量到磁盘(写入在后台线程)。 */
     private void saveCurrentEnvironment() {
         if (currentEnvironment == null) {
             showWarning("没有可保存的环境,请先选择或新建环境");
             return;
         }
-        currentEnvironment.setVariables(toVariableList(envVarData));
-        environmentService.saveEnvironment(currentEnvironment);
-        log.info("保存环境变量: {}", currentEnvironment.getName());
-        showInfo("环境变量已保存");
+        // 在 FX 线程收集表格数据(读 UI 状态), 磁盘写入放到后台
+        final Environment snapshot = currentEnvironment;
+        final List<Variable> vars = toVariableList(envVarData);
+        ioExecutor.execute(() -> {
+            snapshot.setVariables(vars);
+            try {
+                environmentService.saveEnvironment(snapshot);
+                log.info("保存环境变量: {}", snapshot.getName());
+            } catch (Exception ex) {
+                log.error("保存环境变量失败: {}", snapshot.getName(), ex);
+                Platform.runLater(() -> showWarning("保存环境变量失败: " + ex.getMessage()));
+                return;
+            }
+            Platform.runLater(() -> showInfo("环境变量已保存"));
+        });
     }
 
-    /** 保存全局变量到磁盘。 */
+    /** 保存全局变量到磁盘(写入在后台线程)。 */
     private void saveGlobals() {
-        if (currentGlobals == null) {
-            currentGlobals = new GlobalVariables();
-        }
-        currentGlobals.setVariables(toVariableList(globalVarData));
-        environmentService.saveGlobals(currentGlobals);
-        log.info("保存全局变量");
-        showInfo("全局变量已保存");
+        final GlobalVariables snapshot = currentGlobals != null ? currentGlobals : new GlobalVariables();
+        final List<Variable> vars = toVariableList(globalVarData);
+        ioExecutor.execute(() -> {
+            snapshot.setVariables(vars);
+            try {
+                environmentService.saveGlobals(snapshot);
+                log.info("保存全局变量");
+            } catch (Exception ex) {
+                log.error("保存全局变量失败", ex);
+                Platform.runLater(() -> showWarning("保存全局变量失败: " + ex.getMessage()));
+                return;
+            }
+            Platform.runLater(() -> showInfo("全局变量已保存"));
+        });
     }
 
     // ==================== 工具方法 ====================

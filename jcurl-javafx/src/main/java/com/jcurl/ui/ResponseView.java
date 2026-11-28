@@ -46,6 +46,9 @@ public class ResponseView implements ResponseListener {
 
     private static final Logger log = LoggerFactory.getLogger(ResponseView.class);
 
+    /** HTML 预览体积上限 (字符数): WebEngine 的 DOM 解析在 FX 线程执行, 超过则降级为原文, 避免界面冻结 */
+    private static final int HTML_PREVIEW_MAX_CHARS = 1_000_000;
+
     /** JSON 高亮正则: 键名 / 字符串 / 数字 / 布尔+null */
     private static final Pattern JSON_PATTERN = Pattern.compile(
             "(?<KEY>\"[^\"\\n]*\"\\s*:)|" +
@@ -486,7 +489,36 @@ public class ResponseView implements ResponseListener {
         // Preview (HTML 渲染)
         String contentType = response.getContentType();
         if (contentType != null && contentType.contains("text/html")) {
-            previewWebView.getEngine().loadContent(body);
+            // 注入 <base href>: 使响应 HTML 中的相对资源 (CSS/JS/图片) 按响应 URL 解析,
+            // 否则 loadContent 以 about:blank 为基准, 相对路径全部 404
+            String html = body;
+            if (finalUrl != null && !finalUrl.isBlank()) {
+                String baseTag = "<base href=\"" + escapeHtml(finalUrl) + "\">";
+                int headIdx = html.indexOf("<head");
+                if (headIdx < 0) {
+                    headIdx = html.indexOf("<HEAD");
+                }
+                if (headIdx >= 0) {
+                    int headEnd = html.indexOf('>', headIdx);
+                    if (headEnd >= 0) {
+                        html = html.substring(0, headEnd + 1) + baseTag + html.substring(headEnd + 1);
+                    }
+                } else {
+                    html = baseTag + html;
+                }
+            }
+            // 体积上限: JavaFX WebEngine 的 DOM 解析在 FX 线程上执行,
+            // 超大 HTML (数 MB) 的 loadContent 会同步阻塞界面数秒以上。
+            // 超过上限时降级为 <pre> 原文预览, 避免冻结
+            if (html.length() <= HTML_PREVIEW_MAX_CHARS) {
+                previewWebView.getEngine().loadContent(html);
+            } else {
+                previewWebView.getEngine().loadContent(
+                        "<html><body><pre style='white-space:pre-wrap;'>" +
+                                escapeHtml(body) +
+                                "\n\n[HTML 内容过大, 已跳过渲染, 仅显示原文]" +
+                                "</pre></body></html>");
+            }
         } else {
             previewWebView.getEngine().loadContent(
                     "<html><body><pre style='white-space:pre-wrap;'>" +
@@ -546,11 +578,13 @@ public class ResponseView implements ResponseListener {
             if (header.getKey() == null) continue;
             if (!"Set-Cookie".equalsIgnoreCase(header.getKey())) continue;
             String value = header.getValue();
-            if (value == null) continue;
+            if (value == null || value.isBlank()) continue;
             // 解析: name=value; Domain=...; Path=...; Secure; HttpOnly
-            String[] parts = value.split(";");
-            if (parts.length == 0) continue;
-            String[] nv = parts[0].split("=", 2);
+            // 按 ";" 切分但尊重双引号 (RFC 6265: 引号内的 cookie-octet 可含 ";",
+            // 直接 split 会截断值并错排后续属性)
+            List<String> parts = splitCookieParts(value);
+            if (parts.isEmpty() || parts.get(0).isBlank()) continue;
+            String[] nv = parts.get(0).split("=", 2);
             if (nv.length < 2) continue;
             String name = nv[0].trim();
             String cookieValue = nv[1].trim();
@@ -558,8 +592,9 @@ public class ResponseView implements ResponseListener {
             String path = "/";
             boolean secure = false;
             boolean httpOnly = false;
-            for (int i = 1; i < parts.length; i++) {
-                String part = parts[i].trim();
+            for (int i = 1; i < parts.size(); i++) {
+                String part = parts.get(i).trim();
+                if (part.isEmpty()) continue;
                 String lower = part.toLowerCase(Locale.ROOT);
                 if (lower.startsWith("domain=")) {
                     domain = part.substring(7);
@@ -573,6 +608,43 @@ public class ResponseView implements ResponseListener {
             }
             cookiesData.add(new CookieRow(name, cookieValue, domain, path, secure, httpOnly));
         }
+    }
+
+    /**
+     * 按 ";" 切分 Set-Cookie 值, 双引号内的 ";" 不切分
+     * (RFC 6265 引号字符串, 反斜杠转义引号内的下一个字符)。
+     * 返回各段 (已去首尾空格), 至少含一段。
+     */
+    private static List<String> splitCookieParts(String cookieStr) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < cookieStr.length(); i++) {
+            char c = cookieStr.charAt(i);
+            if (inQuotes) {
+                if (c == '\\' && i + 1 < cookieStr.length()) {
+                    cur.append(cookieStr.charAt(i + 1));
+                    i++;
+                } else if (c == '"') {
+                    inQuotes = false;
+                    cur.append(c);
+                } else {
+                    cur.append(c);
+                }
+            } else {
+                if (c == '"') {
+                    inQuotes = true;
+                    cur.append(c);
+                } else if (c == ';') {
+                    parts.add(cur.toString().trim());
+                    cur.setLength(0);
+                } else {
+                    cur.append(c);
+                }
+            }
+        }
+        parts.add(cur.toString().trim());
+        return parts;
     }
 
     private void updateTimeline(TimingMetrics timing) {

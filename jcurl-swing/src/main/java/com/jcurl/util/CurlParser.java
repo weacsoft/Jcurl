@@ -61,7 +61,14 @@ public class CurlParser {
                 case "--data-raw":
                 case "--data-binary":
                     if (i + 1 < tokens.size()) {
-                        bodyData = tokens.get(++i);
+                        // 多个 -d 在 curl 中以 & 连接为一个请求体 (curl 的语义),
+                        // 不能只保留最后一个
+                        String value = tokens.get(++i);
+                        if (bodyData == null) {
+                            bodyData = value;
+                        } else {
+                            bodyData = bodyData + "&" + value;
+                        }
                         // 如果有 -d 且没指定 -X, 默认 POST
                         if ("GET".equals(request.getMethod())) {
                             request.setMethod("POST");
@@ -104,12 +111,18 @@ public class CurlParser {
                     i++; // 跳过输出文件参数
                     break;
                 default:
-                    // 不是选项的 token 可能是 URL
-                    if (!token.startsWith("-") && (token.startsWith("http://") ||
-                        token.startsWith("https://") || token.startsWith("'http") ||
-                        token.startsWith("\"http"))) {
+                    // 不是选项的 token 即 URL。
+                    // 不能要求 http(s):// 前缀: `curl localhost:8080/x` (不带协议) 是合法 curl 用法,
+                    // 按 curl 的行为自动补全为 http://。
+                    if (!token.startsWith("-")) {
                         String url = token.replaceAll("^['\"]", "").replaceAll("['\"]$", "");
-                        request.setUrl(url);
+                        if (!url.isEmpty()) {
+                            if (!url.toLowerCase().startsWith("http://")
+                                    && !url.toLowerCase().startsWith("https://")) {
+                                url = "http://" + url;
+                            }
+                            request.setUrl(url);
+                        }
                     }
                     break;
             }

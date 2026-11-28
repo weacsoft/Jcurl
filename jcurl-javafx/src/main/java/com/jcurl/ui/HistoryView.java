@@ -2,6 +2,7 @@ package com.jcurl.ui;
 
 import com.jcurl.model.HistoryRecord;
 import com.jcurl.service.HistoryService;
+import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
@@ -51,6 +52,9 @@ public class HistoryView {
 
     private final HistoryService historyService;
 
+    /** 后台 IO 线程(单线程守护): 历史记录的磁盘读取/清空在后台执行, 完成后回 FX 线程更新列表。 */
+    private final java.util.concurrent.ExecutorService ioExecutor;
+
     /** 历史记录选中回调(由请求构建器设置,双击时通知重新加载该请求) */
     private Consumer<HistoryRecord> selectionCallback;
 
@@ -65,6 +69,11 @@ public class HistoryView {
 
     public HistoryView(HistoryService historyService) {
         this.historyService = historyService;
+        this.ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "history-view-io");
+            t.setDaemon(true);
+            return t;
+        });
         buildView();
     }
 
@@ -173,20 +182,27 @@ public class HistoryView {
      * 否则加载全部历史(按时间倒序,最新的在前)。
      */
     public void refresh() {
-        try {
-            String keyword = searchField.getText();
+        // 读取搜索词 (FX 线程); 磁盘读取放后台, 完成后回 FX 线程更新列表
+        final String keyword = searchField.getText();
+        ioExecutor.execute(() -> {
             List<HistoryRecord> records;
-            if (keyword != null && !keyword.isBlank()) {
-                records = historyService.searchHistory(keyword.trim());
-            } else {
-                records = historyService.listHistory();
+            try {
+                if (keyword != null && !keyword.isBlank()) {
+                    records = historyService.searchHistory(keyword.trim());
+                } else {
+                    records = historyService.listHistory();
+                }
+            } catch (Exception e) {
+                // 加载失败时保留已显示的列表,避免瞬时错误清空界面
+                log.error("加载历史记录失败", e);
+                return;
             }
-            historyData.setAll(records);
-            log.debug("刷新历史记录: count={}", records.size());
-        } catch (Exception e) {
-            // 加载失败时保留已显示的列表,避免瞬时错误清空界面
-            log.error("加载历史记录失败", e);
-        }
+            final List<HistoryRecord> r = records;
+            Platform.runLater(() -> {
+                historyData.setAll(r);
+                log.debug("刷新历史记录: count={}", r.size());
+            });
+        });
     }
 
     /** 执行搜索 */
@@ -205,13 +221,17 @@ public class HistoryView {
         alert.setContentText("确定要清空所有历史记录吗?此操作不可撤销。");
         alert.showAndWait().ifPresent(type -> {
             if (type == ButtonType.OK) {
-                try {
-                    historyService.clearHistory();
-                    refresh();
-                    log.info("已清空所有历史记录");
-                } catch (Exception e) {
-                    log.error("清空历史记录失败", e);
-                }
+                // 清空(磁盘写)放后台, 完成后回 FX 线程刷新列表
+                ioExecutor.execute(() -> {
+                    try {
+                        historyService.clearHistory();
+                        log.info("已清空所有历史记录");
+                    } catch (Exception e) {
+                        log.error("清空历史记录失败", e);
+                        return;
+                    }
+                    Platform.runLater(this::refresh);
+                });
             }
         });
     }

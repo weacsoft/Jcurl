@@ -61,6 +61,24 @@ public class PostmanImporter {
         return folder;
     }
 
+    /**
+     * Postman 的 description 既可能是字符串, 也可能是对象
+     * {content, format:"text|markdown|html", type, lang} (v2.1)。
+     * 这里统一取出其 content 文本。
+     */
+    private static String parseDescription(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return "";
+        }
+        if (node.isTextual()) {
+            return node.asText();
+        }
+        if (node.isObject()) {
+            return node.path("content").asText("");
+        }
+        return "";
+    }
+
     private static RequestNode parseRequest(JsonNode node) {
         RequestNode request = new RequestNode(node.path("name").asText("请求"));
         JsonNode reqNode = node.path("request");
@@ -82,12 +100,16 @@ public class PostmanImporter {
                     params.add(new KeyValue(
                         q.path("key").asText(""),
                         q.path("value").asText(""),
-                        q.path("description").asText(""),
+                        parseDescription(q.path("description")),
                         !q.path("disabled").asBoolean(false)
                     ));
                 }
                 request.setParams(params);
             }
+        }
+        // request 级 description (字符串或 {content,format,type,lang} 对象)
+        if (node.hasNonNull("description")) {
+            request.setDescription(parseDescription(node.get("description")));
         }
 
         // headers
@@ -128,7 +150,12 @@ public class PostmanImporter {
                 JsonNode dataArray = bodyNode.path("urlencoded");
                 if (dataArray.isArray()) {
                     for (JsonNode d : dataArray) {
-                        kvs.add(new KeyValue(d.path("key").asText(""), d.path("value").asText("")));
+                        kvs.add(new KeyValue(
+                            d.path("key").asText(""),
+                            d.path("value").asText(""),
+                            parseDescription(d.path("description")),
+                            !d.path("disabled").asBoolean(false)
+                        ));
                     }
                 }
                 try {
@@ -143,7 +170,12 @@ public class PostmanImporter {
                 JsonNode dataArray = bodyNode.path("formdata");
                 if (dataArray.isArray()) {
                     for (JsonNode d : dataArray) {
-                        kvs.add(new KeyValue(d.path("key").asText(""), d.path("value").asText("")));
+                        kvs.add(new KeyValue(
+                            d.path("key").asText(""),
+                            d.path("value").asText(""),
+                            parseDescription(d.path("description")),
+                            !d.path("disabled").asBoolean(false)
+                        ));
                     }
                 }
                 try {
@@ -171,6 +203,9 @@ public class PostmanImporter {
                         else if ("token".equals(key)) auth.setBearerToken(value);
                         else if ("key".equals(key)) auth.setApiKeyName(value);
                         else if ("value".equals(key)) auth.setApiKeyValue(value);
+                        // Postman v2.1 的 apikey 用 {key:"in", value:"header|query|cookie"}
+                        // 指定存放位置; 不识别会丢失该信息 (一直落回默认 header)
+                        else if ("in".equals(key)) auth.setApiKeyIn(value);
                     }
                 }
                 request.setAuth(auth);

@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul 2>&1
 REM Jcurl CLI (curl-compatible) launcher
-REM Requires JDK 17+, JAVA_HOME must point to JDK directory
+REM Requires JDK 8+ (JDK required for .java plugin compilation; JRE also runs the engine)
 
 if "%JAVA_HOME%"=="" (
     echo [ERROR] JAVA_HOME is not set.
@@ -19,4 +19,10 @@ if not exist "%JAR_FILE%" (
     exit /b 1
 )
 
-"%JAVA_EXE%" --add-modules jdk.compiler -jar "%JAR_FILE%" %*
+REM For Java 9+ JDK, add --add-modules jdk.compiler so ToolProvider can find the compiler.
+REM Java 8 JDK: ToolProvider works via tools.jar (no --add-modules needed).
+REM JRE (any version): jdk.compiler module absent, --add-modules would fail, so skip it.
+set "JAVA_OPTS="
+"%JAVA_EXE%" --list-modules 2>nul | findstr "jdk.compiler" >nul && set "JAVA_OPTS=--add-modules jdk.compiler"
+
+"%JAVA_EXE%" %JAVA_OPTS% -jar "%JAR_FILE%" %*

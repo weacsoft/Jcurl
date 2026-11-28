@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul 2>&1
 REM Jcurl (JavaFX) launcher
-REM Requires JDK 17+, JAVA_HOME must point to JDK directory
+REM Requires JDK 21+ (jcurl-javafx 代码以 release 21 编译; JavaFX 21.0.2 本身仅需 JDK 17+)
 
 if "%JAVA_HOME%"=="" (
     echo [ERROR] JAVA_HOME is not set.
@@ -27,5 +27,11 @@ if not exist "%JAR_FILE%" (
     exit /b 1
 )
 
+REM For Java 9+ JDK, add --add-modules jdk.compiler so ToolProvider can find the compiler.
+REM Java 8 JDK: ToolProvider works via tools.jar (no --add-modules needed).
+REM JRE (any version): jdk.compiler module absent, --add-modules would fail, so skip it.
+set "JAVA_OPTS="
+"%JAVA_EXE%" --list-modules 2>nul | findstr "jdk.compiler" >nul && set "JAVA_OPTS=--add-modules jdk.compiler"
+
 echo Starting Jcurl (JavaFX)...
-"%JAVA_EXE%" --add-modules jdk.compiler -jar "%JAR_FILE%"
+"%JAVA_EXE%" %JAVA_OPTS% -jar "%JAR_FILE%"

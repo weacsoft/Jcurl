@@ -289,11 +289,19 @@ public class NetToolsDialog extends JDialog {
     /**
      * 启动后台读取循环: 从会话输入流按 SO 超时窗口逐段读取, 回投到 Swing 线程显示。
      * 会话断开或窗口关闭时循环退出。
+     *
+     * <p><b>必须使用独立线程而非共享 {@link #executor}:</b> 该读循环在会话存活期间永不返回,
+     * 若提交到单线程共享池, 会永久占住唯一线程, 导致发送/断开/其它标签页的操作全部排队得不到执行
+     * (整个对话框死锁)。故读循环单独跑在一个守护线程里, 与共享池解耦。</p>
+     *
+     * <p>读流固定使用 UTF-8, 与 {@code TelnetClient.connect(host, port, timeout, UTF_8)} 的写侧一致,
+     * 避免平台默认字符集 (中文 Windows 为 GBK) 与 UTF-8 多字节内容不匹配导致的乱码。</p>
      */
     private void startTelnetReader(final TelnetClient.Session session) {
-        executor.submit(() -> {
+        Thread readerThread = new Thread(() -> {
             try {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(session.getInputStream()));
+                // 固定 UTF-8, 与连接时写侧字符集对称
+                BufferedReader reader = new BufferedReader(new InputStreamReader(session.getInputStream(), StandardCharsets.UTF_8));
                 while (session.isOpen() && isShowing()) {
                     StringBuilder buf = new StringBuilder();
                     int ch;
@@ -315,7 +323,9 @@ public class NetToolsDialog extends JDialog {
             } catch (Exception ignored) {
                 // 会话结束
             }
-        });
+        }, "jcurl-telnet-reader");
+        readerThread.setDaemon(true);
+        readerThread.start();
     }
 
     private void closeTelnet() {

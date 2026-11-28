@@ -11,6 +11,7 @@ import com.jcurl.plugin.extension.VariableFunctionExtension;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -115,7 +116,7 @@ public class DemoPlugin implements RequestInterceptor, ResponseInterceptor,
      */
     @Override
     public List<String> getFunctionNames(PluginContext ctx) {
-        return List.of("md5", "base64", "uuid2");
+        return Arrays.asList("md5", "base64", "uuid2");
     }
 
     /**
@@ -165,7 +166,7 @@ public class DemoPlugin implements RequestInterceptor, ResponseInterceptor,
      */
     @Override
     public List<String> getMetricNames() {
-        return List.of("response_kb", "is_success");
+        return Arrays.asList("response_kb", "is_success");
     }
 
     /**

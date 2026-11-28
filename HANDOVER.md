@@ -22,7 +22,7 @@ Jcurl(Swing 模块)是一款基于 Java 的轻量级、纯本地、低内存占�
 | JSON 处理 | Jackson + jsr310 | 2.15.4 |
 | 编译目标 | `--release 8` (JRE 8 兼容) | 以 JDK 8 为目标字节码 |
 | 构建工具 | Maven | - |
-| 测试 | JUnit 5 + Mockito + MockWebServer | 34 个测试 |
+| 测试 | JUnit 5 + Mockito + MockWebServer | 39 个测试 |
 
 ### 硬性约束
 - **必须兼容 Windows 7 和 Windows Server 2012**
@@ -243,7 +243,7 @@ CollectionFile (集合)
 ### 编译与测试
 ```
 mvn clean test
-→ jcurl-swing: Tests run: 34, Failures: 0, Errors: 0, Skipped: 0
+→ jcurl-swing: Tests run: 39, Failures: 0, Errors: 0, Skipped: 0
 → jcurl-core:  Tests run: 186, Failures: 0, Errors: 0, Skipped: 0
 → BUILD SUCCESS
 ```

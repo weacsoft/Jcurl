@@ -12,6 +12,7 @@ import org.xml.sax.InputSource;
 import javax.swing.BorderFactory;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.SwingWorker;
 import javax.swing.JComboBox;
 import javax.swing.JEditorPane;
 import javax.swing.JLabel;
@@ -27,6 +28,11 @@ import javax.swing.JTextArea;
 import javax.swing.border.TitledBorder;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
+import java.awt.Image;
+import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
+import java.util.List;
+import javax.imageio.ImageIO;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.transform.OutputKeys;
@@ -616,16 +622,47 @@ public class ResponsePanel extends JPanel {
 
     /**
      * 显示图片预览。
+     * <p>
+     * 解码放在后台 {@link SwingWorker}: 旧实现用 {@code new ImageIcon(bytes)} 依赖其异步解码,
+     * 主线程随即调 {@code getImageLoadStatus()} 时解码尚未完成, 状态恒为 PROGRESSING,
+     * 损坏图片因此永远不会显示"无法加载"提示 (永久空白)。改为后台同步 {@code ImageIO.read}:
+     * 解码成功则出图, 抛异常 (损坏/非图片) 则明确提示, 且不阻塞 EDT。
      *
      * @param bytes 响应体原始字节
      */
     private void showImagePreview(byte[] bytes) {
-        ImageIcon icon = new ImageIcon(bytes);
-        imageLabel.setIcon(icon);
-        imageLabel.setText(icon.getImageLoadStatus() == java.awt.MediaTracker.ERRORED
-                ? "无法加载图片" : null);
-        bodyCardLayout.show(bodyCardPanel, VIEW_IMAGE);
-        currentBodyView = VIEW_IMAGE;
+        final byte[] data = bytes;
+        new SwingWorker<ImageIcon, Void>() {
+            @Override
+            protected ImageIcon doInBackground() {
+                try {
+                    Image img = ImageIO.read(new java.io.ByteArrayInputStream(data));
+                    return (img != null) ? new ImageIcon(img) : null;
+                } catch (Exception e) {
+                    return null; // 解码失败 (损坏/非图片)
+                }
+            }
+
+            @Override
+            protected void done() {
+                ImageIcon icon = null;
+                boolean ok = false;
+                try {
+                    icon = get();
+                    ok = (icon != null);
+                } catch (Exception ignored) {
+                }
+                if (ok) {
+                    imageLabel.setIcon(icon);
+                    imageLabel.setText(null);
+                } else {
+                    imageLabel.setIcon(null);
+                    imageLabel.setText("无法加载图片 (响应体不是有效图片)");
+                }
+                bodyCardLayout.show(bodyCardPanel, VIEW_IMAGE);
+                currentBodyView = VIEW_IMAGE;
+            }
+        }.execute();
     }
 
     /**
@@ -726,13 +763,15 @@ public class ResponsePanel extends JPanel {
         if (cookieStr == null || cookieStr.isEmpty()) {
             return;
         }
-        String[] parts = cookieStr.split(";");
-        if (parts.length == 0) {
+        // 按 ";" 分段 (尊重双引号: RFC 6265 中引号内的 cookie-octet 可含 ";",
+        // 直接 split(";") 会把 "a=\"x;y\"" 这类值截断并错排后续属性)
+        List<String> parts = splitCookieParts(cookieStr);
+        if (parts.isEmpty() || parts.get(0).isEmpty()) {
             return;
         }
 
         // 第一部分是 name=value
-        String nameValue = parts[0].trim();
+        String nameValue = parts.get(0);
         int eqIdx = nameValue.indexOf('=');
         String name = eqIdx >= 0 ? nameValue.substring(0, eqIdx).trim() : nameValue;
         String value = eqIdx >= 0 ? nameValue.substring(eqIdx + 1).trim() : "";
@@ -741,8 +780,8 @@ public class ResponsePanel extends JPanel {
         String domain = "";
         String expires = "";
 
-        for (int i = 1; i < parts.length; i++) {
-            String attr = parts[i].trim();
+        for (int i = 1; i < parts.size(); i++) {
+            String attr = parts.get(i);
             int attrEq = attr.indexOf('=');
             String attrName = attrEq >= 0 ? attr.substring(0, attrEq).trim() : attr;
             String attrValue = attrEq >= 0 ? attr.substring(attrEq + 1).trim() : "";
@@ -762,6 +801,42 @@ public class ResponsePanel extends JPanel {
     }
 
     /**
+     * 按 ";" 切分 Set-Cookie 值, 双引号内的 ";" 不切分 (RFC 6265 引号字符串,
+     * 反斜杠转义引号内的下一个字符)。返回各段 (已去首尾空格), 至少含一段。
+     */
+    private static List<String> splitCookieParts(String cookieStr) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < cookieStr.length(); i++) {
+            char c = cookieStr.charAt(i);
+            if (inQuotes) {
+                if (c == '\\' && i + 1 < cookieStr.length()) {
+                    cur.append(cookieStr.charAt(i + 1));
+                    i++;
+                } else if (c == '"') {
+                    inQuotes = false;
+                    cur.append(c);
+                } else {
+                    cur.append(c);
+                }
+            } else {
+                if (c == '"') {
+                    inQuotes = true;
+                    cur.append(c);
+                } else if (c == ';') {
+                    parts.add(cur.toString().trim());
+                    cur.setLength(0);
+                } else {
+                    cur.append(c);
+                }
+            }
+        }
+        parts.add(cur.toString().trim());
+        return parts;
+    }
+
+    /**
      * 尝试将文本解析为 JSON 并美化输出。解析失败时返回原始文本。
      * 仅对 JSON 对象 ({}) 和数组 ([]) 进行美化, 标量值 (字符串/数字/布尔) 返回原文。
      *
@@ -778,9 +853,10 @@ public class ResponsePanel extends JPanel {
             if (node.isObject() || node.isArray()) {
                 return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(node);
             }
-        } catch (Exception e) {
-            // 非 JSON 内容, 保留原文
-            log.debug("响应体非 JSON, 保留原文: {}", e.getMessage());
+        } catch (Exception | StackOverflowError e) {
+            // 非 JSON 内容, 或嵌套层级过深导致 StackOverflowError (属 Error 而非 Exception,
+            // 必须单独捕获, 否则未捕获的 Error 会终止 EDT 线程, 整个 GUI 卡死) — 均保留原文
+            log.debug("响应体无法美化 ({}), 保留原文", e.getClass().getSimpleName());
         }
         return text;
     }

@@ -354,6 +354,11 @@ public class NetworkToolsView {
             try {
                 InputStream in = s.getInputStream();
                 byte[] buf = new byte[1024];
+                // 跨块增量解码器: 多字节字符 (如中文) 若被 1024 字节块边界切断,
+                // 每个块独立 new String 会各自产生 U+FFFD 替换字符; CharsetDecoder 在
+                // 未遇 EOF 时保留尾部不完整序列, 与下一块拼接后再解码, 避免乱码。
+                java.nio.charset.CharsetDecoder decoder =
+                        java.nio.charset.Charset.forName(s.getCharset().name()).newDecoder();
                 while (s.isOpen()) {
                     int n;
                     try {
@@ -365,13 +370,24 @@ public class NetworkToolsView {
                     if (n < 0) {
                         break; // 远端关闭
                     }
-                    final String chunk = new String(buf, 0, n, s.getCharset());
-                    runLater(() -> appendEcho(chunk));
+                    final java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(buf, 0, n);
+                    final StringBuilder sb = new StringBuilder();
+                    while (bb.hasRemaining()) {
+                        sb.append(decoder.decode(bb));
+                    }
+                    if (sb.length() > 0) {
+                        final String chunk = sb.toString();
+                        runLater(() -> appendEcho(chunk));
+                    }
                 }
                 runLater(() -> appendEcho("[连接已结束]"));
             } catch (IOException e) {
-                log.warn("Telnet 读取中断", e);
-                runLater(() -> appendEcho("[读取失败] " + e.getMessage()));
+                // 会话已被关闭 (用户点「断开」或远端关闭) 时, in.read 抛 SocketException
+                // 属正常收尾, 不打「读取失败」; 仅在会话仍处于打开状态时才是真正读取错误。
+                if (s.isOpen()) {
+                    log.warn("Telnet 读取中断", e);
+                    runLater(() -> appendEcho("[读取失败] " + e.getMessage()));
+                }
             } finally {
                 telnetConnected = false;
                 runLater(this::updateTelnetButtons);
@@ -394,8 +410,11 @@ public class NetworkToolsView {
         ioExecutor.submit(() -> {
             try {
                 s.sendLine(line);
-                appendEcho(">>> " + line + System.lineSeparator());
-                runLater(() -> telnetInputField.clear());
+                // appendEcho 会修改场景图,必须在 FX 线程执行(不可在 ioExecutor 后台线程直接调用)
+                runLater(() -> {
+                    appendEcho(">>> " + line + System.lineSeparator());
+                    telnetInputField.clear();
+                });
             } catch (IOException e) {
                 log.warn("Telnet 发送失败", e);
                 runLater(() -> appendEcho("[发送失败] " + e.getMessage()));

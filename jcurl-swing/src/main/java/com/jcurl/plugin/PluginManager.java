@@ -187,6 +187,11 @@ public class PluginManager {
         String pluginId = pluginIdFromJavaFile(javaFile);
         String filePath = javaFile.toString();
 
+        // 先卸载同名旧版本(如果存在): 避免重复安装时扩展实例在活跃列表中重复注册、旧 ClassLoader 泄漏
+        if (loadedPlugins.containsKey(pluginId)) {
+            unloadPlugin(pluginId);
+        }
+
         if (!compilerAvailable) {
             log.warn("跳过 Java 源码插件 {} (编译器不可用)", javaFile.getFileName());
             loadedPlugins.put(pluginId, newFailedEntry(pluginId, filePath,
@@ -220,6 +225,11 @@ public class PluginManager {
     public void loadJarPlugin(Path jarFile) {
         String pluginId = pluginIdFromJarFile(jarFile);
         String filePath = jarFile.toString();
+
+        // 先卸载同名旧版本(如果存在): 避免重复安装时扩展实例重复注册、旧 URLClassLoader 泄漏
+        if (loadedPlugins.containsKey(pluginId)) {
+            unloadPlugin(pluginId);
+        }
 
         PluginEntry entry;
         URLClassLoader classLoader = null;

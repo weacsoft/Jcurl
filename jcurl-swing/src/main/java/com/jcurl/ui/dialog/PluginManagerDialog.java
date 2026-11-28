@@ -358,9 +358,14 @@ public class PluginManagerDialog extends JDialog {
             protected String doInBackground() throws Exception {
                 // 确保插件目录存在
                 Files.createDirectories(pluginDir);
-                // 复制到插件目录 (覆盖同名文件)
+                // 复制到插件目录 (覆盖同名文件)。
+                // 源文件本身就在插件目录内时 (例如从插件目录里选中 .java 再点安装),
+                // Files.copy 即便带 REPLACE_EXISTING 也会因源=目标抛 FileAlreadyExistsException,
+                // 故先做同文件判断, 是则跳过复制。
                 Path target = pluginDir.resolve(finalSourceFile.getName());
-                Files.copy(finalSourceFile.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
+                if (!Files.isSameFile(finalSourceFile.toPath(), target)) {
+                    Files.copy(finalSourceFile.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
+                }
                 // 根据文件类型加载
                 String name = finalSourceFile.getName().toLowerCase();
                 if (name.endsWith(".jar")) {

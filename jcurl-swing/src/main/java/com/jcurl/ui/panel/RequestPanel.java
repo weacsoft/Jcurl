@@ -44,11 +44,9 @@ import java.io.StringWriter;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -256,17 +254,20 @@ public class RequestPanel extends JPanel {
             return;
         }
 
-        // 提取 base URL (去掉 query 和 fragment, fragment 保留到末尾)
+        // 提取 base URL (去掉 query 和 fragment, fragment 保留到末尾)。
+        // 必须先按 '#' 截出 fragment, 再按 '?' 截出 query: fragment 总是位于 query 之后,
+        // 若先按 '?' 截断, 位于 query 之后的 '#fragment' 会一并被截掉而丢失
+        // (例如 "?x=1#sec" 会丢掉 "#sec")。
         String baseUrl = currentUrl;
-        int qIdx = baseUrl.indexOf('?');
-        if (qIdx >= 0) {
-            baseUrl = baseUrl.substring(0, qIdx);
-        }
         String fragment = "";
         int fIdx = baseUrl.indexOf('#');
         if (fIdx >= 0) {
             fragment = baseUrl.substring(fIdx);
             baseUrl = baseUrl.substring(0, fIdx);
+        }
+        int qIdx = baseUrl.indexOf('?');
+        if (qIdx >= 0) {
+            baseUrl = baseUrl.substring(0, qIdx);
         }
 
         // 按表重建 query string
@@ -324,9 +325,18 @@ public class RequestPanel extends JPanel {
     /**
      * 从 URL 解析 query 参数, 同步到 Params 表格 (URL → 表 方向的实时镜像)。
      * <p>
-     * 无损合并: 表内已有的行按 key (忽略大小写) 原地更新 value/enabled,
+     * 无损合并: 表内已有的行按 key (忽略大小写) 原地更新 value 并重新启用,
      * 保留行序与 description; URL 中新增的 key 追加为新行;
-     * 表里多出且 URL 中已不存在的 key 予以移除 (空 key 行保留, 供用户继续输入)。
+     * 表里多出且 URL 中已不存在的 key 行**不再删除, 改为置为禁用** ——
+     * 因为 Params 表是本工具请求参数的唯一权威源, 用户主动取消勾选 (禁用) 的
+     * 行是有意保留的 ("临时禁用"), 若因 URL 编辑而删掉该键, 用户想恢复启用时
+     * 就无从下手 (行已不存在)。保留行并保持其禁用状态, 用户可随时重新勾选;
+     * 空 key 行同样保留, 供用户继续输入。
+     * <p>
+     * 重复 key (如 {@code ?a=1&amp;a=2}): 取<b>最后</b>出现值生效 —— 与多数 HTTP 客户端及
+     * {@code Map<String,String>} 语义一致; 表中对应行按 key 合并后也更新为该最后值,
+     * 避免 URL 中的重复项被静默丢弃。
+     * <p>
      * 由 MainFrame 在 URL 字段变化时调用, 也可由 {@link #setBaseUrl} 调用。
      */
     public void syncParamsFromUrl(String url) {
@@ -335,6 +345,9 @@ public class RequestPanel extends JPanel {
             return;
         }
         if (url == null || url.trim().isEmpty()) {
+            return;
+        }
+        if (loadingRequest) {
             return;
         }
         int queryIndex = url.indexOf('?');
@@ -357,6 +370,8 @@ public class RequestPanel extends JPanel {
                                           : urlDecode(pair);
                 String value = eqIndex >= 0 ? urlDecode(pair.substring(eqIndex + 1)) : "";
                 if (!key.isEmpty()) {
+                    // 重复 key: LinkedHashMap.put 以最后一次出现的值覆盖 (最后值生效),
+                    // 与 HTTP 客户端 / Map 语义一致, 避免重复项被静默丢失
                     keyToValue.put(key.toLowerCase(), value);
                 }
             }
@@ -364,21 +379,12 @@ public class RequestPanel extends JPanel {
 
         List<KeyValue> existingParams = paramsPanel.getData();
 
-        // 1. 移除表里 URL 中已不存在的 key 行 (保留表序; 空 key 行保留)
-        Set<String> surviving = new HashSet<>();
+        // 1. 保留表内所有行 (含 URL 中已不存在的 key 行), 保持表序;
+        //    空 key 行保留, 供用户继续输入
         List<KeyValue> merged = new ArrayList<>();
-        for (KeyValue kv : existingParams) {
-            String key = kv.getKey();
-            if (key == null || key.trim().isEmpty()) {
-                merged.add(kv);
-                continue;
-            }
-            if (keyToValue.containsKey(key.trim().toLowerCase())) {
-                surviving.add(key.trim().toLowerCase());
-                merged.add(kv);
-            }
-        }
-        // 2. 表内保留行: 原地更新 value/enabled (保留 description)
+        merged.addAll(existingParams);
+        // 2. 表内行: 对 URL 中存在的 key 原地更新 value 并重新启用 (保留 description);
+        //    URL 中不存在的 key 行保持原状态 (若之前用户禁用则维持禁用), 不删除
         for (KeyValue kv : merged) {
             String key = kv.getKey();
             if (key == null || key.trim().isEmpty()) {
@@ -626,8 +632,12 @@ public class RequestPanel extends JPanel {
                 JOptionPane.showMessageDialog(this, "当前 Content-Type 不支持格式化 (仅支持 JSON/XML)",
                         "无法格式化", JOptionPane.INFORMATION_MESSAGE);
             }
-        } catch (Exception e) {
-            JOptionPane.showMessageDialog(this, "格式化失败: " + e.getMessage(),
+        } catch (Exception | StackOverflowError e) {
+            // StackOverflowError 是 Error 非 Exception: 嵌套过深的 JSON/XML 若不被
+            // 单独捕获, 未捕获的 Error 会终止 EDT 线程, 导致整个 GUI 卡死
+            JOptionPane.showMessageDialog(this,
+                    "格式化失败: " + (e instanceof StackOverflowError
+                            ? "内容嵌套层级过深 (StackOverflowError)" : e.getMessage()),
                     "格式化错误", JOptionPane.ERROR_MESSAGE);
         }
     }
@@ -816,7 +826,10 @@ public class RequestPanel extends JPanel {
                 return mapping[1];
             }
         }
-        return "application/json";
+        // 不在预设中: 视为自定义 Content-Type 原样返回
+        // (loadRequest 会为不在预设中的 rawContentType 向下拉插入同名字项, 其值即 CT 本身)
+        String custom = selected.toString().trim();
+        return custom.isEmpty() ? "application/json" : custom;
     }
 
     // ==================== 数据加载与构建 ====================
@@ -839,16 +852,40 @@ public class RequestPanel extends JPanel {
                 bodyTypeCombo.setSelectedItem(bodyType);
                 bodyCardLayout.show(bodyCardPanel, bodyType);
             }
+            // 按 body 类型分发内容: raw 写文本编辑区, binary 写文件路径框。
+            // 旧实现无条件写入 rawTextArea, 导致加载 binary 请求时文件路径落到文本框、
+            // 文件路径框为空, 保存/重新发送时 body 为空。
             if (node.getBodyContent() != null) {
-                rawTextArea.setText(node.getBodyContent());
+                if (BODY_BINARY.equals(bodyType)) {
+                    binaryFilePathField.setText(node.getBodyContent());
+                    updateBinaryFileInfo(new File(node.getBodyContent()));
+                } else {
+                    rawTextArea.setText(node.getBodyContent());
+                }
             }
             // 加载 rawContentType
             if (node.getRawContentType() != null) {
-                // 找到匹配的选项
+                // 找到匹配的预设选项
+                boolean matched = false;
                 for (int i = 0; i < RAW_CONTENT_TYPES.length; i++) {
                     if (RAW_CONTENT_TYPES[i][1] != null && RAW_CONTENT_TYPES[i][1].equals(node.getRawContentType())) {
                         rawContentTypeCombo.setSelectedIndex(i);
+                        matched = true;
                         break;
+                    }
+                }
+                if (!matched) {
+                    // 自定义 Content-Type (不在预设中): 加入下拉并选中。
+                    // 否则下拉停留在上一个请求的预设(如 JSON), getRawContentType 会返回
+                    // 该陈旧预设, 发送错误的 Content-Type。
+                    String custom = node.getRawContentType();
+                    if (!custom.isEmpty()) {
+                        // 追加到末尾。不使用 insertItem(Object,int): 那是 Java 10+ 的 JComboBox 方法,
+                        // 本模块以 --release 8 编译, 用 addItem 等价追加。
+                        if (!custom.equals(rawContentTypeCombo.getSelectedItem())) {
+                            rawContentTypeCombo.addItem(custom);
+                        }
+                        rawContentTypeCombo.setSelectedItem(custom);
                     }
                 }
             }

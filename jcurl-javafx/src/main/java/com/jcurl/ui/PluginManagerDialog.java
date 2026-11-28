@@ -40,10 +40,12 @@ import java.util.Optional;
  * <p>
  * 关键约束 (兼容 Windows Server 环境):
  * <ul>
- *   <li>选择插件文件使用 {@link java.awt.FileDialog} (而非 JFileChooser / JavaFX FileChooser),
- *       避免 Swing 文件选择器在 Windows Server 无桌面会话时卡死。</li>
- *   <li>安装 / 卸载 / 重载操作均在后台线程执行 (使用 {@link javafx.concurrent.Task}),
- *       防止编译 / IO 阻塞 JavaFX UI 线程。操作期间显示进度提示并禁用按钮。</li>
+ *   <li>选择插件文件使用 JavaFX {@link javafx.stage.FileChooser}: AWT {@code FileDialog}
+ *       的模态 {@code setVisible} 在 JavaFX 应用线程调用时会进入 AWT 嵌套事件泵,
+ *       占住唯一的 FX 线程, 整个窗口在原生选择器打开期间无法拖动/点击/重绘。</li>
+ *   <li>安装 / 卸载 / 重载 / 编辑默认插件等 IO 与编译操作均在后台线程执行
+ *       (使用 {@link javafx.concurrent.Task} 或共享 {@link java.util.concurrent.ExecutorService}),
+ *       防止阻塞 JavaFX UI 线程。操作期间显示进度提示并禁用按钮。</li>
  * </ul>
  */
 public class PluginManagerDialog {
@@ -132,8 +134,17 @@ public class PluginManagerDialog {
 
     private final PluginService pluginService;
 
+    /** 后台 IO 线程 (单线程守护): 编辑默认插件等磁盘读取在后台执行, 完成后经
+     * {@link javafx.application.Platform#runLater} 回到 FX 线程更新界面。 */
+    private final java.util.concurrent.ExecutorService ioExecutor;
+
     public PluginManagerDialog(PluginService pluginService) {
         this.pluginService = pluginService;
+        this.ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "plugin-manager-io");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     /**
@@ -320,23 +331,28 @@ public class PluginManagerDialog {
     // ==================== 后台操作 ====================
 
     /**
-     * 安装插件: 使用 AWT FileDialog 选择 .java 文件, 在后台 Task 中调用
+     * 安装插件: 使用 JavaFX FileChooser 选择 .java 文件, 在后台 Task 中调用
      * {@link PluginService#installPlugin(Path)}。
+     * <p>
+     * 注意: 此处不能用 AWT {@code FileDialog} — 其模态 {@code setVisible} 在 JavaFX 应用线程
+     * 调用时会进入 AWT 嵌套事件泵, 占住唯一的 FX 线程, 整个窗口在原生选择器打开期间无法
+     * 拖动/点击/重绘。JavaFX {@link javafx.stage.FileChooser} 是 JavaFX 应用的标准文件选择
+     * 组件, 模态状态由 JavaFX 工具包管理, 不阻塞 FX 线程。
      */
     private void onInstall(Window owner, ObservableList<Plugin> data, Label statusLabel,
                            ProgressIndicator progress, Button[] buttons) {
-        // AWT FileDialog (兼容 Windows Server, 避免 JFileChooser 卡死)
-        java.awt.FileDialog fd = new java.awt.FileDialog(
-                (java.awt.Frame) null, "选择插件文件 (.java 或 .jar)", java.awt.FileDialog.LOAD);
-        fd.setFilenameFilter((dir, name) -> name != null && (name.endsWith(".java") || name.endsWith(".jar")));
-        fd.setVisible(true);
-
-        String fileName = fd.getFile();
-        String dir = fd.getDirectory();
-        if (fileName == null || dir == null) {
+        javafx.stage.FileChooser chooser = new javafx.stage.FileChooser();
+        chooser.setTitle("选择插件文件 (.java 或 .jar)");
+        chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(
+                "Jcurl 插件 (*.java, *.jar)", "*.java", "*.jar"));
+        java.io.File selected = chooser.showOpenDialog(owner);
+        if (selected == null) {
             return; // 用户取消
         }
-        Path pluginFile = Paths.get(dir, fileName);
+        Path pluginFile = selected.toPath();
+        final String fileName = pluginFile.getFileName() != null
+                ? pluginFile.getFileName().toString()
+                : pluginFile.toString();
 
         setBusy(true, progress, statusLabel, "正在安装插件: " + fileName + " ...", buttons);
 
@@ -593,20 +609,31 @@ public class PluginManagerDialog {
         Path defaultPluginFile = pluginService.getPluginsDir().resolve(DEFAULT_PLUGIN_FILE_NAME);
 
         // 2. 读取已有内容 (不存在则使用内置模板)
-        String initialContent;
-        try {
-            if (Files.exists(defaultPluginFile)) {
-                initialContent = Files.readString(defaultPluginFile);
-            } else {
-                initialContent = DEFAULT_PLUGIN_TEMPLATE;
+        // 磁盘 IO 放到后台线程: Files.readString 可能阻塞 FX 线程 (大文件/网络盘),
+        // 读取完成后回到 FX 线程再构建编辑对话框
+        ioExecutor.execute(() -> {
+            String initialContent;
+            try {
+                initialContent = Files.exists(defaultPluginFile)
+                        ? Files.readString(defaultPluginFile)
+                        : DEFAULT_PLUGIN_TEMPLATE;
+            } catch (Exception e) {
+                log.error("读取默认插件文件失败: {}", defaultPluginFile, e);
+                javafx.application.Platform.runLater(() -> showError(owner,
+                        "读取默认插件文件失败: "
+                                + (e.getMessage() != null ? e.getMessage() : "未知错误")));
+                return;
             }
-        } catch (Exception e) {
-            log.error("读取默认插件文件失败: {}", defaultPluginFile, e);
-            showError(owner, "读取默认插件文件失败: "
-                    + (e.getMessage() != null ? e.getMessage() : "未知错误"));
-            return;
-        }
+            javafx.application.Platform.runLater(() ->
+                    showDefaultPluginEditor(owner, data, statusLabel, progress, buttons,
+                            defaultPluginFile, initialContent));
+        });
+    }
 
+    /** 构建并显示默认插件编辑器对话框 (必须在 FX 线程调用)。 */
+    private void showDefaultPluginEditor(Window owner, ObservableList<Plugin> data, Label statusLabel,
+                                         ProgressIndicator progress, Button[] buttons,
+                                         Path defaultPluginFile, String initialContent) {
         // 3. 构建编辑对话框
         Dialog<String> editDialog = new Dialog<>();
         editDialog.setTitle("编辑默认插件");
