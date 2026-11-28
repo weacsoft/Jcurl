@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.jcurl</groupId>
         <artifactId>jcurl-parent</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>0.1.0</version>
     </parent>
     <artifactId>jcurl-plugin-api</artifactId>
     <description>Jcurl 插件 API 共享模块 — 插件接口 + 模型类 (JDK 8 兼容)</description>

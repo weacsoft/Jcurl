@@ -256,8 +256,8 @@ mvn spring-boot:run
 ### 打包
 ```
 mvn package
-→ target/jcurl-swing-0.1.0-SNAPSHOT.jar
-→ java -jar target/jcurl-swing-0.1.0-SNAPSHOT.jar
+→ target/jcurl-swing-0.1.0.jar
+→ java -jar target/jcurl-swing-0.1.0.jar
 ```
 
 ## 八、已实现 vs 待实现

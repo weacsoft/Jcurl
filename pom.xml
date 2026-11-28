@@ -7,13 +7,12 @@
     <!--
         Jcurl 父 POM (聚合器)
         - packaging = pom
-        - 只管理公共属性与插件版本, 不指定 SpringBoot 版本
-        - 各子模块自行通过 spring-boot-dependencies BOM 指定 SpringBoot 版本
-          (jcurl-core / jcurl-javafx 使用 3.5.16, jcurl-swing 使用 2.7.18)
+        - 只管理公共属性与插件版本
+        - 各子模块已去 Spring 化(手动装配 AppContext), 仅用 spring-boot-maven-plugin 打 fat jar
     -->
     <groupId>com.jcurl</groupId>
     <artifactId>jcurl-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <packaging>pom</packaging>
     <name>Jcurl Parent</name>
     <description>Jcurl 多模块聚合父 POM</description>

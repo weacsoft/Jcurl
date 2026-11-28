@@ -31,7 +31,7 @@ import java.util.List;
  *   <li>变量函数: {{$urlencode}} URL 编码, {{$rfc1123date}} RFC1123 格式日期</li>
  * </ul>
  * <p>
- * 安装方法: 在插件管理对话框中选择 jcurl-plugin-demo-0.1.0-SNAPSHOT.jar 文件安装,
+ * 安装方法: 在插件管理对话框中选择 jcurl-plugin-demo-0.1.0.jar 文件安装,
  * 或复制到 ~/.api-client/plugins/ 目录。
  */
 @JcurlPlugin(
