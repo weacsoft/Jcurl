@@ -81,17 +81,14 @@ public class PluginService {
                     + "如需启用源码插件,请使用 JDK 启动: java --add-modules jdk.compiler -jar xxx.jar");
         }
 
-        // 异步加载插件,不阻塞应用启动和 UI 显示
-        Thread pluginThread = new Thread(() -> {
-            try {
-                int count = pluginManager.loadAll();
-                log.info("插件系统初始化完成: {} 个插件已加载", count);
-            } catch (Exception e) {
-                log.error("插件系统初始化失败", e);
-            }
-        }, "plugin-loader");
-        pluginThread.setDaemon(true);
-        pluginThread.start();
+        // 同步加载插件清单 — 保证 init() 返回后插件立即可用。
+        // 此前为 daemon 线程异步加载, CLI 短进程在加载完成前退出会导致插件失效。
+        try {
+            int count = pluginManager.loadAll();
+            log.info("插件系统初始化完成: {} 个插件已加载", count);
+        } catch (Exception e) {
+            log.error("插件系统初始化失败", e);
+        }
     }
 
     // ==================== 请求拦截 ====================
@@ -107,7 +104,13 @@ public class PluginService {
                 .getExtensions(RequestInterceptor.class);
         for (RequestInterceptor interceptor : interceptors) {
             try {
-                config = interceptor.beforeRequest(config, pluginContext);
+                RequestConfig result = interceptor.beforeRequest(config, pluginContext);
+                // 拦截器返回 null 时保留原配置, 避免下游 NPE
+                if (result != null) {
+                    config = result;
+                } else {
+                    log.warn("请求拦截器返回 null, 保留原配置: {}", interceptor.getClass().getName());
+                }
             } catch (Exception e) {
                 log.error("请求拦截器执行失败: {}", interceptor.getClass().getName(), e);
             }
@@ -127,7 +130,13 @@ public class PluginService {
                 .getExtensions(ResponseInterceptor.class);
         for (ResponseInterceptor interceptor : interceptors) {
             try {
-                response = interceptor.afterResponse(response, config, pluginContext);
+                ResponseData result = interceptor.afterResponse(response, config, pluginContext);
+                // 拦截器返回 null 时保留原响应, 避免下游 NPE
+                if (result != null) {
+                    response = result;
+                } else {
+                    log.warn("响应拦截器返回 null, 保留原响应: {}", interceptor.getClass().getName());
+                }
             } catch (Exception e) {
                 log.error("响应拦截器执行失败: {}", interceptor.getClass().getName(), e);
             }

@@ -2,7 +2,7 @@
 
 > 本文档最初于 2026-07 以 "JPostman-new" 之名编写;2026-11 项目更名为 Jcurl 并完成架构调整,本文档已同步更新为实际实现。
 
-本文档供 Jcurl 的 JavaFX 界面版(模块 `jcurl-javafx`)开发者使用。Jcurl 另有 Swing 界面版(模块 `jcurl-swing`,兼容 Windows 7 / JDK 8)。JavaFX 版采用 JavaFX 21.0.2 + JDK 21,提供更现代的交互体验(多选项卡、拖拽排序、CSS 主题等);核心 HTTP 引擎、存储与插件逻辑由 `jcurl-core` 模块提供,JavaFX 层只负责界面,不重复造轮子。
+本文档供 Jcurl 的 JavaFX 界面版(模块 `jcurl-javafx`)开发者使用。Jcurl 另有 Swing 界面版(模块 `jcurl-swing`,兼容 Windows 7 / JDK 8)。JavaFX 版采用 JavaFX 21.0.2 + JDK 21,提供更现代的交互体验(多选项卡、拖拽排序、CSS 主题等);核心 HTTP 引擎、存储与插件逻辑由 `jcurl-core` 模块提供,JavaFX 层只负责界面,避免重复实现核心逻辑。
 
 ## 1. 项目定位
 
@@ -28,7 +28,7 @@ JCurl/(Git 仓库根目录,D:\0code\Java\JCurl)
 │       ├── extension/        (RequestInterceptor / ResponseInterceptor / VariableFunctionExtension / MetricsCollectorExtension)
 │       ├── model/dto/        (RequestConfig / ResponseData / TimingMetrics)
 │       ├── model/component/  (Header / QueryParam / RequestBody / FormItem / AuthConfig)
-│       └── net/              (DnsLookup / TcpPing / TelnetClient — 纯 JDK 网络工具)
+│       └── net/              (DnsLookup / ResolveDns / TcpPing / TelnetClient — 纯 JDK 网络工具)
 ├── jcurl-core/               (核心后端 + curl 兼容 CLI, 无 Spring / 目标字节码 JDK 8)
 │   └── src/main/java/com/jcurl/
 │       ├── cli/              (CurlArgParser / CliLauncher — 含 nslookup/ping/tcping/telnet)
@@ -124,7 +124,7 @@ public class HttpEngineService {
 - TLS:**默认执行证书验证**;`config.isInsecure()`(对应 curl `-k`)开启后信任所有证书
 - 超时: 按请求 `connectTimeoutMs` / `readTimeoutMs` / `callTimeoutMs`(整体超时,对应 curl `--max-time`)覆盖;`--resolve` 自定义 DNS 通过 OkHttp `Dns` 注入
 - Query 参数: URL 的 query 与 Params 表是**双向实时同步的同一份数据** (改 URL 表跟着变, 改表 URL 跟着变); 发送时以 Params 表为唯一权威源重建 query (冲突时表的值胜出, 不会出现重复或旧值); 仅当表无有效条目 (CLI 直接在 URL 键入 ?a=1 的场景) 时保留 URL 自带 query 原样
-- GET/HEAD 带 body: 作为 API 测试工具, 通过反射直接写入 `Request.Builder` 的私有字段放行 body(测试场景常见); 反射失败时回退为无 body 并记录警告。注意: OkHttp 4.12.1 的 MockWebServer 服务端会拒绝 GET/HEAD 携带 body(`readRequest` 抛 `IllegalArgumentException`), 故相关回归测试在构造层(而非端到端)验证 body 未被丢弃; 真实服务端大多忽略 GET body 并正常响应。
+- GET/HEAD 带 body: 作为 API 测试工具, 通过反射直接写入 `Request.Builder` 的私有字段放行 body(测试场景常见); 反射失败时回退为无 body 并记录警告。OkHttp 4.12.1 的 MockWebServer 服务端会拒绝 GET/HEAD 携带 body(`readRequest` 抛 `IllegalArgumentException`), 回归测试因此置于构造层。
 - gzip/deflate 响应自动解压
 - 插件拦截器链: RequestInterceptor → 发送 → ResponseInterceptor
 - 性能采集: DNS/TCP/TTFB/总时间, 存入 `ResponseData.timing`; 重定向后的最终 URL 存入 `ResponseData.finalUrl`(供 `%{url_effective}`)
@@ -451,7 +451,7 @@ public class ResponseData {
     String body;
     String contentType;
     long size;                    // 字节
-    TimingMetrics timing;         // dnsTime / connectTime / ttfbTime / totalTime
+    TimingMetrics timing;         // dnsMs / tcpMs / tlsMs / ttfbMs / totalMs
     boolean cancelled;
     String error;                 // 网络错误时非 null
     String binaryBase64;          // 二进制响应 (图片预览等)
@@ -497,7 +497,7 @@ core 层不使用独立的 `KeyValue` 类型,请求参数与请求头直接使�
 | raw | 文本编辑器 + Content-Type 下拉 (JSON/XML/HTML/Text); "格式化"按钮格式化 JSON/XML |
 | binary | 文件路径输入 + 浏览按钮 |
 | Auth 面板 | 4 种: none/basic/bearer/apikey; apikey 的 in 可选 header/query; 输入内容时实时刷新默认头展示 |
-| 自动重定向 | 复选框(**默认不勾选**), 勾选后跟随 301/302; 取消则返回原始重定向响应 |
+| 自动重定向 | 复选框(**默认不勾选**), 勾选后跟随 301/302/303/307/308; 取消则返回原始重定向响应 |
 | GET/HEAD 带 body | 允许输入 body 并通过反射发送(测试工具特例; 部分服务端会忽略 GET body, MockWebServer 则拒绝) |
 | 发送按钮 | 点击后在后台线程执行, 按钮禁用 + 进度提示; 发送完成后展示响应; 支持 跳过证书校验(-k) 勾选 |
 
@@ -535,7 +535,7 @@ core 层不使用独立的 `KeyValue` 类型,请求参数与请求头直接使�
 | 重命名 | 集合/文件夹/请求均可 |
 | 删除 | 集合删除会级联删除所有子项; 确认对话框 |
 | 复制 | 深拷贝, 重新生成 ID, 名称追加 "(副本)" |
-| 拖拽排序 | Jcurl JavaFX 版应支持拖拽调整节点顺序和层级 |
+| 拖拽排序 | 支持拖拽调整节点顺序和层级 |
 | 集合配置 | 集合级 Base URL、默认头、变量、认证 (在集合属性面板编辑) |
 
 选中请求时加载到请求构建区; 选中集合时切换 Cookie 上下文 (`cookieService.setCurrentCollection(collectionId)`)。
@@ -588,7 +588,7 @@ core 层不使用独立的 `KeyValue` 类型,请求参数与请求头直接使�
 | HTML | 预览 (注入 `<base href>`) + 源码切换 + "在浏览器中打开" |
 | Image | 图片预览 (从响应字节渲染) |
 | 复制 | 一键复制响应体到剪贴板 |
-| 选项卡 | Jcurl JavaFX 版应支持多请求选项卡, 每个选项卡独立展示请求+响应 |
+| 选项卡 | 支持多请求选项卡, 每个选项卡独立展示请求+响应 |
 
 ### 5.9 插件系统
 
@@ -617,9 +617,9 @@ core 层不使用独立的 `KeyValue` 类型,请求参数与请求头直接使�
 | 设置 | 历史记录数量限制、默认超时、代理配置 |
 | 快捷键 | Ctrl+Enter 发送, Ctrl+S 保存请求, Ctrl+T 新建选项卡 (JavaFX 版) |
 
-## 6. UI 层需要实现的内容
+## 6. UI 层组件清单
 
-Jcurl JavaFX 版需要实现的 UI 组件, 对应 Swing 版的每个 Panel/Dialog:
+Jcurl JavaFX 版的 UI 组件, 对应 Swing 版的每个 Panel/Dialog:
 
 ### 6.1 主界面布局
 
@@ -664,9 +664,9 @@ Jcurl JavaFX 版需要实现的 UI 组件, 对应 Swing 版的每个 Panel/Dialo
 | 拖拽排序 | 集合树 `TreeView` 支持拖拽调整层级和顺序 |
 | CSS 主题 | `.root` 类切换 light/dark CSS 文件 |
 | 变量自动补全 | `Popup` + `ListView`, 输入 `{{` 时弹出可用变量列表 |
-| 响应体语法高亮 | `RichTextFX` 库或 `WebView` + highlight.js |
+| 响应体语法高亮 | `RichTextFX` 库 |
 | JSON 树形浏览 | `TreeView` 渲染 JSON 节点, 可折叠 |
-| HTML 预览 | `WebView` (JavaFX 内置, 比 Swing JEditorPane 强得多) |
+| HTML 预览 | `WebView` (JavaFX 内置, 功能强于 Swing JEditorPane) |
 
 ## 7. 打包方式
 

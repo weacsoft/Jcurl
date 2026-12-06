@@ -50,13 +50,18 @@ public class CliLauncher {
      * @param args 命令行参数
      */
     public static void main(String[] args) {
-        // 设置 stdout/stderr 为 UTF-8 编码 (Windows 兼容)
-        // UTF-8 在所有 JDK 中均受支持,该检查异常实际不会触发,仅用于满足编译期签名
-        try {
-            System.setOut(new PrintStream(System.out, true, "UTF-8"));
-            System.setErr(new PrintStream(System.err, true, "UTF-8"));
-        } catch (java.io.UnsupportedEncodingException ignored) {
-            // 保持系统默认
+        // 输出编码策略:
+        // - 输出到终端 (System.console() 非 null): 不重新包装, 沿用 JVM 为控制台
+        //   选定的编码 (JDK 8 为系统默认编码; JDK 18+ 按 stdout.encoding 匹配终端
+        //   代码页)。Windows 中文环境控制台代码页为 GBK, 强制 UTF-8 会导致中文乱码。
+        // - 输出重定向到管道/文件: 包装为 UTF-8, 保证下游工具按 UTF-8 解析。
+        if (System.console() == null) {
+            try {
+                System.setOut(new PrintStream(System.out, true, StandardCharsets.UTF_8.name()));
+                System.setErr(new PrintStream(System.err, true, StandardCharsets.UTF_8.name()));
+            } catch (java.io.UnsupportedEncodingException ignored) {
+                // UTF-8 在所有 JDK 中均受支持, 此分支不会到达
+            }
         }
 
         // 空参数快速检查
@@ -188,7 +193,7 @@ public class CliLauncher {
             List<DnsLookup.DnsRecord> records = DnsLookup.resolve(host);
             System.out.println("名称:    " + host);
             for (DnsLookup.DnsRecord r : records) {
-                System.out.println(r.getCanonicalName() + " = " + r.getAddress() + "  [" + r.family() + "]");
+                System.out.println(host + " = " + r.getAddress() + "  [" + r.family() + "]");
             }
             return 0;
         } catch (java.net.UnknownHostException e) {
@@ -214,12 +219,20 @@ public class CliLauncher {
             System.err.println("无效的端口: " + args[2]);
             return 2;
         }
+        if (port < 1 || port > 65535) {
+            System.err.println("端口超出有效范围 1-65535: " + port);
+            return 2;
+        }
         if (args.length >= 4) {
             double sec;
             try {
                 sec = Double.parseDouble(args[3].trim());
             } catch (NumberFormatException e) {
                 System.err.println("无效的超时值(秒): " + args[3]);
+                return 2;
+            }
+            if (sec < 0) {
+                System.err.println("超时值不能为负: " + args[3]);
                 return 2;
             }
             timeoutMs = (int) Math.round(sec * 1000.0);
@@ -248,12 +261,20 @@ public class CliLauncher {
             System.err.println("无效的端口: " + args[2]);
             return 2;
         }
+        if (port < 1 || port > 65535) {
+            System.err.println("端口超出有效范围 1-65535: " + port);
+            return 2;
+        }
         if (args.length >= 4) {
             double sec;
             try {
                 sec = Double.parseDouble(args[3].trim());
             } catch (NumberFormatException e) {
                 System.err.println("无效的超时值(秒): " + args[3]);
+                return 2;
+            }
+            if (sec < 0) {
+                System.err.println("超时值不能为负: " + args[3]);
                 return 2;
             }
             timeoutMs = (int) Math.round(sec * 1000.0);
@@ -311,12 +332,12 @@ public class CliLauncher {
      */
     private static void outputResponse(ResponseData response, RequestConfig config,
                                        CurlArgParser.CliOptions options) {
-        // 错误响应处理
-        if (response.getError() != null) {
+        // 错误响应处理: curl 语义下失败请求仍输出 write-out 与已到达的头信息
+        boolean failed = response.getError() != null;
+        if (failed) {
             if (!options.isSilent()) {
                 System.err.println("请求失败: " + response.getError());
             }
-            return;
         }
 
         // 确定输出目标: 文件或 stdout
@@ -331,6 +352,8 @@ public class CliLauncher {
                 if (!options.isSilent()) {
                     System.err.println("无法打开输出文件: " + options.getOutput());
                 }
+                // curl 语义: -o 打开失败是错误(curl exit 23)
+                System.exit(23);
                 return;
             }
         } else {
@@ -340,7 +363,7 @@ public class CliLauncher {
 
         try {
             // 输出响应头 (如果 -i)
-            if (options.isIncludeHeaders()) {
+            if (options.isIncludeHeaders() && !failed) {
                 String headersBlock = formatHeadersBlock(response);
                 out.write(headersBlock.getBytes(StandardCharsets.UTF_8));
             }
@@ -562,14 +585,18 @@ public class CliLauncher {
         System.err.flush();
     }
 
-    /** 从 URL 中提取路径部分 (含查询参数) */
+    /** 从 URL 中提取路径部分 (含查询参数, 不含 fragment) */
     private static String extractPath(String url) {
         if (url == null) return "/";
         try {
             int schemeEnd = url.indexOf("://");
             int start = schemeEnd >= 0 ? url.indexOf('/', schemeEnd + 3) : url.indexOf('/');
             if (start < 0) return "/";
-            return url.substring(start);
+            String path = url.substring(start);
+            // fragment 是客户端片段, 不随请求发送, 显示时同样剥离
+            int fragIdx = path.indexOf('#');
+            if (fragIdx >= 0) path = path.substring(0, fragIdx);
+            return path.isEmpty() ? "/" : path;
         } catch (Exception e) {
             return "/";
         }

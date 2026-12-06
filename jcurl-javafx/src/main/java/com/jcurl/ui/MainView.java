@@ -141,10 +141,17 @@ public class MainView {
         setupKeyboardShortcuts();
     }
 
-    /** 释放视图持有的资源(应用退出时调用) */
+    /** 释放视图持有的资源(应用退出时调用): 关闭各视图的后台 IO 线程与自身线程池 */
     public void dispose() {
         responseView.dispose();
         networkToolsView.dispose();
+        performanceTestView.dispose();
+        collectionTreeView.dispose();
+        historyView.dispose();
+        environmentView.dispose();
+        requestBuilderView.dispose();
+        pluginManagerDialog.dispose();
+        ioExecutor.shutdownNow();
     }
 
     /** 初始化数据与事件链路 */
@@ -158,6 +165,8 @@ public class MainView {
 
         requestBuilderView.setStatusUpdater(this::updateStatus);
         requestBuilderView.setResponseListener(responseView);
+        // 发送请求会写入历史记录, 记录完成后刷新历史列表 (回调内部已切回 FX 线程)
+        requestBuilderView.setHistoryUpdatedListener(this::refreshHistory);
         historyView.setSelectionCallback(this::loadHistoryRecord);
         performanceTestView.setRequestConfigSupplier(this::getCurrentRequestConfigJson);
         collectionTreeView.refresh();
@@ -241,6 +250,8 @@ public class MainView {
         MenuItem newRequestItem = new MenuItem("新建请求");
         newRequestItem.setAccelerator(new KeyCodeCombination(KeyCode.N, KeyCombination.CONTROL_DOWN));
         newRequestItem.setOnAction(e -> {
+            // 清空全部表单字段(请求栏/参数/头/主体/认证/复选框/加载快照), 再聚焦 URL 输入框
+            requestBuilderView.clearForm();
             requestBuilderView.focusUrlField();
             updateStatus("新建请求");
         });
@@ -553,14 +564,19 @@ public class MainView {
             File file = fileChooser.showSaveDialog(root.getScene().getWindow());
             if (file == null) return;
 
-            try {
-                String json = importExportService.exportPostmanV21(col);
-                Files.writeString(file.toPath(), json);
-                updateStatus("已导出: " + file.getName());
-            } catch (Exception e) {
-                log.error("导出失败", e);
-                showError("导出失败: " + e.getMessage());
-            }
+            // 导出序列化 + 写磁盘在后台线程执行, 完成后回 FX 线程更新状态
+            ioExecutor.execute(() -> {
+                try {
+                    String json = importExportService.exportPostmanV21(col);
+                    Files.writeString(file.toPath(), json);
+                    final String name = file.getName();
+                    Platform.runLater(() -> updateStatus("已导出: " + name));
+                } catch (Exception e) {
+                    log.error("导出失败", e);
+                    final String msg = e.getMessage();
+                    Platform.runLater(() -> showError("导出失败: " + msg));
+                }
+            });
         });
     }
 

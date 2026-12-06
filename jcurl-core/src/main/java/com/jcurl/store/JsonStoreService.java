@@ -115,6 +115,30 @@ public class JsonStoreService {
     }
 
     /**
+     * 读取 JSON 文件并反序列化为指定类型;文件不存在或解析失败时返回 {@code null}。
+     * <p>
+     * 与 {@link #read} 的区别: 调用方无需感知损坏文件。用于「读-改-写」流程中
+     * 需要区分「文件不存在」与「文件损坏」的场景——损坏时返回 null 而非抛异常,
+     * 调用方可拒绝覆盖写回,避免损坏文件被空内容覆盖导致数据永久丢失。
+     *
+     * @param relativePath 相对于 {@code .api-client/} 的路径
+     * @param type         目标类型
+     * @return 反序列化对象;文件不存在或解析失败返回 {@code null}
+     */
+    public <T> T readOrNull(String relativePath, Class<T> type) {
+        Path file = baseDir.resolve(relativePath);
+        if (!Files.exists(file)) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(file.toFile(), type);
+        } catch (IOException e) {
+            log.error("读取 JSON 文件失败(返回 null, 不视为文件不存在): {}", file, e);
+            return null;
+        }
+    }
+
+    /**
      * 原子写入对象为 JSON 文件。
      * <p>
      * 先写入 {@code .tmp} 临时文件,再原子重命名为目标文件,避免写入过程中崩溃导致损坏。

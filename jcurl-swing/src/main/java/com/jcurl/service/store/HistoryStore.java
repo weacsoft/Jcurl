@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -17,7 +18,9 @@ import java.util.List;
  * 历史记录存储 — 负责 {@link HistoryRecord} 的 JSON 文件持久化。
  * <p>
  * 所有历史记录保存在单个 history.json 文件中, 使用 {@link HistoryData} 包装对象承载列表。
- * 文件不存在或解析失败时返回空列表, 不抛异常, 记录 warn 日志。
+ * 文件不存在时视为空历史; 解析失败时 loadAll 返回空列表, 但 add 会拒绝覆盖
+ * (readData 的返回状态区分"无文件"与"文件损坏", 防止损坏文件被一次写入清空)。
+ * 写入统一走临时文件 + 原子移动, 避免进程中途被杀导致截断损坏。
  */
 public class HistoryStore {
 
@@ -52,7 +55,7 @@ public class HistoryStore {
     /**
      * 保存全部历史记录。
      * <p>
-     * 将整个列表序列化写入 history.json。
+     * 将整个列表序列化写入 history.json (临时文件 + 原子移动)。
      *
      * @param records 历史记录列表
      */
@@ -66,11 +69,17 @@ public class HistoryStore {
      * 添加一条历史记录。
      * <p>
      * 读取现有记录, 追加新记录后整体保存。
+     * 若 history.json 已存在但解析失败 (文件损坏), 拒绝覆盖写入并记录错误,
+     * 避免把"仅含新记录"的列表写盘导致旧历史永久清空。
      *
      * @param record 历史记录
      */
     public void add(HistoryRecord record) {
         if (record == null) {
+            return;
+        }
+        if (Files.isRegularFile(historyFile) && readData() == null) {
+            log.error("历史记录文件损坏, 拒绝覆盖写入: {}", historyFile);
             return;
         }
         List<HistoryRecord> records = loadAll();
@@ -116,7 +125,8 @@ public class HistoryStore {
 
     /**
      * 读取并反序列化 history.json。
-     * 文件不存在或解析失败返回 null 并记录警告。
+     * 文件不存在返回 null; 文件存在但解析失败也返回 null 并记录警告,
+     * 由调用方结合 {@link Files#isRegularFile(Path)} 区分两种情形。
      */
     private HistoryData readData() {
         if (!Files.isRegularFile(historyFile)) {
@@ -131,7 +141,7 @@ public class HistoryStore {
     }
 
     /**
-     * 序列化并写入 history.json。
+     * 序列化并原子写入 history.json: 先写同目录临时文件, 成功后移动覆盖目标文件。
      */
     private void writeData(HistoryData data) {
         try {
@@ -139,7 +149,13 @@ public class HistoryStore {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            objectMapper.writeValue(historyFile.toFile(), data);
+            Path temp = Files.createTempFile(parent, "history", ".json.tmp");
+            try {
+                objectMapper.writeValue(temp.toFile(), data);
+                Files.move(temp, historyFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
         } catch (IOException e) {
             log.warn("保存历史记录失败: {}", e.getMessage());
         }

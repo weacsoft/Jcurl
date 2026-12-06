@@ -30,8 +30,14 @@ public class EnvironmentService {
     private final EnvironmentStore environmentStore;
     private final GlobalVariableStore globalVariableStore;
 
-    /** 当前激活环境 ID, 内存态不持久化 */
-    private String activeEnvironmentId;
+    /**
+     * 当前激活环境 ID, 内存态不持久化。
+     * <p>
+     * volatile: 该字段由 Swing 事件线程写入 (选择/取消激活环境), 而 HTTP 引擎
+     * 后台线程经由变量解析读取; 不加 volatile 时后台线程可能长时间读到旧值,
+     * 导致切换环境后仍用上一环境的变量。
+     */
+    private volatile String activeEnvironmentId;
 
     public EnvironmentService(EnvironmentStore environmentStore,
                                GlobalVariableStore globalVariableStore) {

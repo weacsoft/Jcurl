@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -82,7 +83,11 @@ public class EnvironmentStore {
      * 保存环境到 JSON 文件。
      * <p>
      * 文件名由环境名称安全化生成 (如 "dev.json"), 若名称为空则使用 id。
-     * 若环境曾以不同名称保存, 会先按 id 查找并删除旧文件, 避免残留。
+     * 名称安全化可能使不同环境映射到同一文件名, 发生碰撞时在文件名后追加 id 短前缀以保证唯一。
+     * <p>
+     * 写入流程: 先写同目录临时文件, 成功后原子移动到目标路径;
+     * 新文件落盘后才删除同一 id 的旧文件 (名称变更场景),
+     * 避免"先删后写"在写入失败时把旧数据一并丢失。
      *
      * @param env 环境对象
      */
@@ -92,16 +97,39 @@ public class EnvironmentStore {
         }
         try {
             Files.createDirectories(environmentsDir);
-            // 若名称变更, 先删除旧文件 (按 id 匹配)
-            deleteByIdQuietly(env.getId());
             String baseName = (env.getName() != null && !env.getName().trim().isEmpty())
                     ? sanitizeFileName(env.getName())
                     : env.getId();
-            Path file = environmentsDir.resolve(baseName + ".json");
-            objectMapper.writeValue(file.toFile(), env);
+            Path file = resolveUniqueFile(baseName, env.getId());
+            Path temp = Files.createTempFile(environmentsDir, baseName + ".", ".json.tmp");
+            try {
+                objectMapper.writeValue(temp.toFile(), env);
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+            // 新文件写入成功后再清理同一 id 的旧文件 (仅名称变更时存在)
+            deleteByIdQuietly(env.getId(), file);
         } catch (IOException e) {
             log.warn("保存环境失败: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 按目标文件名解析唯一存储路径: 同名碰撞 (不同名称安全化后相同) 时追加 id 短前缀消歧。
+     */
+    private Path resolveUniqueFile(String baseName, String id) {
+        Path file = environmentsDir.resolve(baseName + ".json");
+        if (!Files.exists(file) || baseName.equals(id)) {
+            return file;
+        }
+        // 文件名被占用但属于另一环境: 以 id 前 8 位消歧, 仍冲突则追加纳秒后缀
+        String unique = baseName + "_" + (id.length() > 8 ? id.substring(0, 8) : id);
+        file = environmentsDir.resolve(unique + ".json");
+        if (!Files.exists(file)) {
+            return file;
+        }
+        return environmentsDir.resolve(unique + "_" + Long.toHexString(System.nanoTime()) + ".json");
     }
 
     /**
@@ -112,18 +140,24 @@ public class EnvironmentStore {
      * @param id 环境 ID
      */
     public void delete(String id) {
-        deleteByIdQuietly(id);
+        deleteByIdQuietly(id, null);
     }
 
     /**
      * 静默删除指定 id 对应的环境文件 (不抛异常)。
+     *
+     * @param id           环境 ID
+     * @param keepExcluded 删除时跳过的路径 (本次刚写入的新文件), 可为 null
      */
-    private void deleteByIdQuietly(String id) {
+    private void deleteByIdQuietly(String id, Path keepExcluded) {
         if (id == null || !Files.isDirectory(environmentsDir)) {
             return;
         }
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(environmentsDir, "*.json")) {
             for (Path file : stream) {
+                if (keepExcluded != null && file.equals(keepExcluded)) {
+                    continue;
+                }
                 EnvironmentFile env = readFile(file);
                 if (env != null && id.equals(env.getId())) {
                     Files.deleteIfExists(file);

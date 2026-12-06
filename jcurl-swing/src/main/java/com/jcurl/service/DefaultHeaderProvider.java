@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -55,7 +56,7 @@ public class DefaultHeaderProvider {
         if (bodyType == null) {
             return null;
         }
-        String t = bodyType.trim().toLowerCase();
+        String t = bodyType.trim().toLowerCase(Locale.ROOT);
         switch (t) {
             case "urlencoded":
                 return "application/x-www-form-urlencoded";
@@ -95,7 +96,7 @@ public class DefaultHeaderProvider {
         if (auth == null || auth.isEmpty()) {
             return null;
         }
-        String type = auth.getType() == null ? "" : auth.getType().trim().toLowerCase();
+        String type = auth.getType() == null ? "" : auth.getType().trim().toLowerCase(Locale.ROOT);
         switch (type) {
             case "basic": {
                 String user = auth.getBasicUsername() == null ? "" : auth.getBasicUsername();
@@ -115,7 +116,7 @@ public class DefaultHeaderProvider {
                 return new KeyValue(AUTH, "Bearer " + token, AUTO_DESCRIPTION, true);
             }
             case "apikey": {
-                String in = auth.getApiKeyIn() == null ? "header" : auth.getApiKeyIn().trim().toLowerCase();
+                String in = auth.getApiKeyIn() == null ? "header" : auth.getApiKeyIn().trim().toLowerCase(Locale.ROOT);
                 if (!"header".equals(in)) {
                     // query/cookie 模式不产生请求头
                     return null;
@@ -162,7 +163,7 @@ public class DefaultHeaderProvider {
                 if (!h.isEnabled()) {
                     continue;
                 }
-                merged.put(h.getKey().trim().toLowerCase(), copy(h));
+                merged.put(h.getKey().trim().toLowerCase(Locale.ROOT), copy(h));
             }
         }
         if (userHeaders != null) {
@@ -172,12 +173,12 @@ public class DefaultHeaderProvider {
                 }
                 if (!h.isEnabled()) {
                     // 用户禁用的同名头也覆盖默认头 -> 等价于不发送该头
-                    merged.remove(h.getKey().trim().toLowerCase());
+                    merged.remove(h.getKey().trim().toLowerCase(Locale.ROOT));
                     continue;
                 }
                 // 用户头覆盖默认头, 描述去掉"自动"标记
                 KeyValue userCopy = new KeyValue(h.getKey().trim(), h.getValue(), h.getDescription(), true);
-                merged.put(h.getKey().trim().toLowerCase(), userCopy);
+                merged.put(h.getKey().trim().toLowerCase(Locale.ROOT), userCopy);
             }
         }
         return new ArrayList<>(merged.values());

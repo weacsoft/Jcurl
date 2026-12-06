@@ -12,7 +12,7 @@ import javafx.scene.control.*;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.DragEvent;
 import javafx.scene.input.Dragboard;
-import javafx.scene.input.MouseButton;
+
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
@@ -20,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * 集合树视图 — 左侧栏核心组件,展示所有集合的树形结构。
@@ -28,7 +29,7 @@ import java.util.*;
  * <ul>
  *   <li>TreeView 展示 集合 → 文件夹(无限嵌套) → 请求 的树结构</li>
  *   <li>右键菜单: 新建集合/文件夹/请求、重命名、复制、删除</li>
- *   <li>双击请求节点: 触发 {@link RequestSelectionListener} 回调</li>
+ *   <li>单击请求节点: 触发 {@link RequestSelectionListener} 回调</li>
  *   <li>HTTP 方法颜色区分(GET 绿/POST 黄/PUT 蓝/DELETE 红/PATCH 紫)</li>
  *   <li>刷新后自动恢复展开与选中状态</li>
  * </ul>
@@ -46,6 +47,29 @@ public class CollectionTreeView {
     /** 请求选中回调(由请求构建器设置) */
     private RequestSelectionListener selectionListener;
 
+    /**
+     * 写操作后台执行助手: 集合的增删改与节点移动均为磁盘写, 统一在 {@link #ioExecutor}
+     * 后台线程执行, 成功后回 FX 线程 {@link #refresh()} 重建树, 失败记录日志并经回调提示。
+     *
+     * @param description 操作描述(用于日志与错误提示)
+     * @param action      磁盘写操作体
+     * @param onError     失败时的 FX 线程错误提示回调(可为 null)
+     */
+    private void runWriteInBackground(String description, Runnable action, Consumer<String> onError) {
+        ioExecutor.execute(() -> {
+            try {
+                action.run();
+                Platform.runLater(this::refresh);
+            } catch (Exception ex) {
+                log.error("{}失败", description, ex);
+                if (onError != null) {
+                    final String msg = description + "失败: " + ex.getMessage();
+                    Platform.runLater(() -> onError.accept(msg));
+                }
+            }
+        });
+    }
+
     /** TreeView 根节点(隐藏) */
     private TreeItem<TreeNodeData> rootItem;
 
@@ -57,6 +81,12 @@ public class CollectionTreeView {
 
     /** 记录刷新前选中的节点 ID,用于刷新后恢复 */
     private String selectedId;
+
+    /**
+     * 选中抑制标志: refresh() 重建树后恢复选中位置时置位,
+     * 防止 selectedItemProperty 监听器用磁盘旧配置覆盖用户未保存的编辑。
+     */
+    private boolean suppressSelectionReload;
 
     /** 拖拽中的源节点(用于视觉反馈与放置判定) */
     private TreeItem<TreeNodeData> draggedItem;
@@ -73,6 +103,11 @@ public class CollectionTreeView {
     /** 设置请求选中监听器 */
     public void setSelectionListener(RequestSelectionListener listener) {
         this.selectionListener = listener;
+    }
+
+    /** 释放视图持有的资源(应用退出时调用): 关闭后台 IO 线程 */
+    public void dispose() {
+        ioExecutor.shutdownNow();
     }
 
     /** 构建集合树视图区域(标题栏 + TreeView) */
@@ -99,24 +134,14 @@ public class CollectionTreeView {
         treeView.setContextMenu(buildEmptyContextMenu());
 
         // 选中事件 → 通知监听器
+        // suppressSelectionReload 期间 (refresh 重建树后恢复选中) 不触发业务监听器,
+        // 避免用磁盘旧配置覆盖用户当前未保存的编辑
         treeView.getSelectionModel().selectedItemProperty().addListener((obs, old, selected) -> {
             if (selected != null && selected.getValue() != null) {
                 TreeNodeData data = selected.getValue();
                 selectedId = data.getId();
-                if (data.getType() == TreeNodeData.Type.REQUEST && selectionListener != null) {
-                    selectionListener.onRequestSelected(data.getCollection(), (RequestNode) data.getItem());
-                }
-            }
-        });
-
-        // 双击事件
-        treeView.setOnMouseClicked(event -> {
-            if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2) {
-                TreeItem<TreeNodeData> selected = treeView.getSelectionModel().getSelectedItem();
-                if (selected != null && selected.getValue() != null
-                        && selected.getValue().getType() == TreeNodeData.Type.REQUEST
-                        && selectionListener != null) {
-                    TreeNodeData data = selected.getValue();
+                if (data.getType() == TreeNodeData.Type.REQUEST && selectionListener != null
+                        && !suppressSelectionReload) {
                     selectionListener.onRequestSelected(data.getCollection(), (RequestNode) data.getItem());
                 }
             }
@@ -258,7 +283,12 @@ public class CollectionTreeView {
         return false;
     }
 
-    /** 执行节点移动并持久化(集合 → 根级别;文件夹 → 该文件夹内) */
+    /**
+     * 执行节点移动并持久化(集合 → 根级别;文件夹 → 该文件夹内)。
+     * <p>
+     * {@code moveNode} 是磁盘写操作, 放入后台线程执行; 拖放本身即时应答
+     * (返回 true 表示参数校验通过、移动已受理), 落盘结果经日志与刷新反馈。
+     */
     private boolean performMove(TreeItem<TreeNodeData> source, TreeItem<TreeNodeData> target) {
         TreeNodeData sourceData = source.getValue();
         TreeNodeData targetData = target.getValue();
@@ -273,14 +303,18 @@ public class CollectionTreeView {
             targetParentId = targetData.getId(); // 放到该文件夹内
         }
 
-        try {
-            collectionService.moveNode(collection, nodeId, targetParentId, -1);
-            refresh();
-            return true;
-        } catch (IllegalArgumentException ex) {
-            log.warn("拖拽移动节点失败: {}", ex.getMessage());
-            return false;
-        }
+        // 磁盘写放后台, 完成后回 FX 线程重建树; 移动参数非法(如拖入自身子树)
+        // 在后台线程捕获并记录日志, 界面已应答拖放故不再弹窗打断
+        ioExecutor.execute(() -> {
+            try {
+                collectionService.moveNode(collection, nodeId, targetParentId, -1);
+            } catch (Exception ex) {
+                log.warn("拖拽移动节点失败: {}", ex.getMessage());
+                return;
+            }
+            Platform.runLater(this::refresh);
+        });
+        return true;
     }
 
     /**
@@ -364,7 +398,14 @@ public class CollectionTreeView {
     private void restoreExpansionState() {
         restoreExpansionRecursive(rootItem);
         if (selectedId != null) {
-            findAndSelect(rootItem, selectedId);
+            // 恢复选中位置时抑制业务监听器: 重建树本身不代表用户切换了请求,
+            // 若此时触发 onRequestSelected 会用磁盘旧配置覆盖未保存的编辑
+            suppressSelectionReload = true;
+            try {
+                findAndSelect(rootItem, selectedId);
+            } finally {
+                suppressSelectionReload = false;
+            }
         }
     }
 
@@ -409,8 +450,8 @@ public class CollectionTreeView {
         MenuItem delete = new MenuItem("删除集合");
         delete.setStyle("-fx-text-fill: #f44336;");
         delete.setOnAction(e -> {
-            collectionService.deleteCollection(data.getId());
-            refresh();
+            final String id = data.getId();
+            runWriteInBackground("删除集合", () -> collectionService.deleteCollection(id), null);
         });
 
         menu.getItems().addAll(newFolder, newRequest, new SeparatorMenuItem(), delete);
@@ -432,8 +473,9 @@ public class CollectionTreeView {
         MenuItem delete = new MenuItem("删除");
         delete.setStyle("-fx-text-fill: #f44336;");
         delete.setOnAction(e -> {
-            collectionService.deleteNode(data.getCollection(), data.getId());
-            refresh();
+            final Collection collection = data.getCollection();
+            final String id = data.getId();
+            runWriteInBackground("删除文件夹", () -> collectionService.deleteNode(collection, id), null);
         });
 
         menu.getItems().addAll(newFolder, newRequest, new SeparatorMenuItem(), rename, delete);
@@ -448,15 +490,17 @@ public class CollectionTreeView {
 
         MenuItem duplicate = new MenuItem("复制");
         duplicate.setOnAction(e -> {
-            collectionService.duplicateRequest(data.getCollection(), data.getId());
-            refresh();
+            final Collection collection = data.getCollection();
+            final String id = data.getId();
+            runWriteInBackground("复制请求", () -> collectionService.duplicateRequest(collection, id), null);
         });
 
         MenuItem delete = new MenuItem("删除");
         delete.setStyle("-fx-text-fill: #f44336;");
         delete.setOnAction(e -> {
-            collectionService.deleteNode(data.getCollection(), data.getId());
-            refresh();
+            final Collection collection = data.getCollection();
+            final String id = data.getId();
+            runWriteInBackground("删除请求", () -> collectionService.deleteNode(collection, id), null);
         });
 
         menu.getItems().addAll(rename, duplicate, new SeparatorMenuItem(), delete);
@@ -473,8 +517,8 @@ public class CollectionTreeView {
         Optional<String> result = dialog.showAndWait();
         result.ifPresent(name -> {
             if (!name.isBlank()) {
-                collectionService.createCollection(name.trim());
-                refresh();
+                final String trimmed = name.trim();
+                runWriteInBackground("新建集合", () -> collectionService.createCollection(trimmed), null);
             }
         });
     }
@@ -487,8 +531,9 @@ public class CollectionTreeView {
         Optional<String> result = dialog.showAndWait();
         result.ifPresent(name -> {
             if (!name.isBlank()) {
-                collectionService.addFolder(collection, parentId, name.trim());
-                refresh();
+                final String trimmed = name.trim();
+                runWriteInBackground("新建文件夹",
+                        () -> collectionService.addFolder(collection, parentId, trimmed), null);
             }
         });
     }
@@ -525,8 +570,9 @@ public class CollectionTreeView {
 
         Optional<NewRequestData> result = dialog.showAndWait();
         result.ifPresent(data -> {
-            collectionService.addRequest(collection, parentId, data.name, data.method, data.url);
-            refresh();
+            runWriteInBackground("新建请求",
+                    () -> collectionService.addRequest(collection, parentId, data.name, data.method, data.url),
+                    null);
         });
     }
 
@@ -538,8 +584,9 @@ public class CollectionTreeView {
         Optional<String> result = dialog.showAndWait();
         result.ifPresent(name -> {
             if (!name.isBlank()) {
-                collectionService.renameNode(collection, nodeId, name.trim());
-                refresh();
+                final String trimmed = name.trim();
+                runWriteInBackground("重命名",
+                        () -> collectionService.renameNode(collection, nodeId, trimmed), null);
             }
         });
     }

@@ -168,6 +168,10 @@ public class CookieService {
                 if (cookie.isSecure() && !secure) {
                     continue;
                 }
+                // host-only cookie 仅精确匹配存储它的主机, 不匹配子域(RFC 6265)
+                if (cookie.isHostOnly() && !host.equals(cookieDomain)) {
+                    continue;
+                }
                 if (!pathMatches(path, cookie.getPath())) {
                     continue;
                 }
@@ -336,10 +340,20 @@ public class CookieService {
         }
 
         String domainKey;
+        boolean hostOnly;
         if (domain != null && !domain.isEmpty()) {
             domainKey = normalizeDomain(domain);
+            // RFC 6265: Domain 属性须与请求 host 同域或为其父域, 否则拒绝存储(防跨域 cookie 注入)
+            if (!domainMatches(requestHost, domainKey)) {
+                log.warn("拒绝存储 Domain 不匹配的 Cookie: {} (domain={}, requestHost={})",
+                        name, domainKey, requestHost);
+                return;
+            }
+            hostOnly = false;
         } else {
+            // 无 Domain 属性: host-only cookie, 仅精确匹配该主机(不泄漏到子域)
             domainKey = normalizeDomain(requestHost);
+            hostOnly = true;
         }
         if (domainKey.isEmpty()) {
             return;
@@ -356,8 +370,9 @@ public class CookieService {
             expiry = expiresAt;
         }
 
-        if (value.isEmpty() || "deleted".equalsIgnoreCase(value)
-                || (expiry > 0 && System.currentTimeMillis() > expiry)) {
+        // 删除条件: 显式过期(Max-Age=0 或已过期的 Expires)。
+        // 空值 cookie 是合法存储(RFC 6265: name= 允许空 value), 不当作删除指令。
+        if ((expiry > 0 && System.currentTimeMillis() > expiry)) {
             Map<String, CookieEntry> domainMap = getCurrentStore().get(domainKey);
             if (domainMap != null) {
                 domainMap.remove(name);
@@ -377,8 +392,9 @@ public class CookieService {
         entry.setExpiry(expiry);
         entry.setSecure(secure);
         entry.setHttpOnly(httpOnly);
+        entry.setHostOnly(hostOnly);
         getCurrentStore().computeIfAbsent(domainKey, k -> new ConcurrentHashMap<>()).put(name, entry);
-        log.debug("Cookie 已存储: {}={} (domain={}, path={})", name, value, domainKey, path);
+        log.debug("Cookie 已存储: {}={} (domain={}, path={}, hostOnly={})", name, value, domainKey, path, hostOnly);
         persist();
     }
 
@@ -425,7 +441,15 @@ public class CookieService {
             CookieFileData data = new CookieFileData();
             data.setCollectionId(currentCollectionId);
             data.setCookies(getAllCookiesFlat());
-            objectMapper.writeValue(file.toFile(), data);
+            // 原子写: 先写临时文件再移动, 避免写入中途失败损坏已有数据
+            Path tmp = file.resolveSibling(file.getFileName() + "." + System.nanoTime() + ".tmp");
+            objectMapper.writeValue(tmp.toFile(), data);
+            try {
+                Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             log.warn("保存 Cookie 失败: {}", e.getMessage());
         }
@@ -585,6 +609,7 @@ public class CookieService {
     /**
      * Cookie 条目。
      * expiry 为 0 表示 session cookie; expiry 大于 0 表示持久 cookie 的过期时间戳 (毫秒)。
+     * hostOnly 为 true 表示该 cookie 仅精确匹配存储它的主机(无 Domain 属性时), 不匹配子域。
      */
     public static class CookieEntry {
 
@@ -595,6 +620,7 @@ public class CookieService {
         private long expiry;
         private boolean secure;
         private boolean httpOnly;
+        private boolean hostOnly;
 
         public CookieEntry() {
         }
@@ -668,6 +694,14 @@ public class CookieService {
 
         public void setHttpOnly(boolean httpOnly) {
             this.httpOnly = httpOnly;
+        }
+
+        public boolean isHostOnly() {
+            return hostOnly;
+        }
+
+        public void setHostOnly(boolean hostOnly) {
+            this.hostOnly = hostOnly;
         }
     }
 }

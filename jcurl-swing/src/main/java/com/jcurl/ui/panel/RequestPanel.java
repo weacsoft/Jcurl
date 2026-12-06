@@ -46,6 +46,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -241,7 +242,8 @@ public class RequestPanel extends JPanel {
         if (syncing || loadingRequest) {
             return;
         }
-        List<KeyValue> params = paramsPanel.getData();
+        // 不清理空行: 此回调在用户刚点「添加行」后立即触发, 清理会把尚未输入的新行删掉
+        List<KeyValue> params = paramsPanel.getData(false);
         boolean hasEntries = false;
         for (KeyValue kv : params) {
             if (kv.isEnabled() && kv.getKey() != null && !kv.getKey().trim().isEmpty()) {
@@ -372,12 +374,13 @@ public class RequestPanel extends JPanel {
                 if (!key.isEmpty()) {
                     // 重复 key: LinkedHashMap.put 以最后一次出现的值覆盖 (最后值生效),
                     // 与 HTTP 客户端 / Map 语义一致, 避免重复项被静默丢失
-                    keyToValue.put(key.toLowerCase(), value);
+                    keyToValue.put(key.toLowerCase(Locale.ROOT), value);
                 }
             }
         }
 
-        List<KeyValue> existingParams = paramsPanel.getData();
+        // 不清理空行: 本方法由 URL 字段变化触发, 表内可能刚添加了尚未输入的新行
+        List<KeyValue> existingParams = paramsPanel.getData(false);
 
         // 1. 保留表内所有行 (含 URL 中已不存在的 key 行), 保持表序;
         //    空 key 行保留, 供用户继续输入
@@ -390,11 +393,11 @@ public class RequestPanel extends JPanel {
             if (key == null || key.trim().isEmpty()) {
                 continue;
             }
-            String v = keyToValue.get(key.trim().toLowerCase());
+            String v = keyToValue.get(key.trim().toLowerCase(Locale.ROOT));
             if (v != null) {
                 kv.setValue(v);
                 kv.setEnabled(true);
-                keyToValue.remove(key.trim().toLowerCase());
+                keyToValue.remove(key.trim().toLowerCase(Locale.ROOT));
             }
         }
         // 3. URL 中剩余的新 key: 追加新行
@@ -613,11 +616,11 @@ public class RequestPanel extends JPanel {
         String typeName = rawContentTypeCombo != null ? (String) rawContentTypeCombo.getSelectedItem() : null;
         String ct = getRawContentType();
         try {
-            if ("JSON".equals(typeName) || (ct != null && ct.toLowerCase().contains("json"))) {
+            if ("JSON".equals(typeName) || (ct != null && ct.toLowerCase(Locale.ROOT).contains("json"))) {
                 Object parsed = objectMapper.readValue(text, Object.class);
                 String formatted = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(parsed);
                 rawTextArea.setText(formatted);
-            } else if ("XML".equals(typeName) || (ct != null && ct.toLowerCase().contains("xml"))) {
+            } else if ("XML".equals(typeName) || (ct != null && ct.toLowerCase(Locale.ROOT).contains("xml"))) {
                 DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
                 DocumentBuilder db = dbf.newDocumentBuilder();
                 Document doc = db.parse(new InputSource(new StringReader(text)));
@@ -708,7 +711,7 @@ public class RequestPanel extends JPanel {
         authTypeCombo.addActionListener(e -> {
             String type = (String) authTypeCombo.getSelectedItem();
             if (type != null) {
-                authCardLayout.show(authCardPanel, type.toLowerCase());
+                showAuthCard(type);
             }
             // 认证类型变化 → 刷新认证派生默认头
             refreshAutoHeaders();
@@ -751,6 +754,23 @@ public class RequestPanel extends JPanel {
         public void changedUpdate(DocumentEvent e) {
             callback.run();
         }
+    }
+
+    /**
+     * 切换认证卡片。
+     * <p>
+     * CardLayout 收到不存在的卡片名时静默不切换, 界面会停留在上一个认证类型的
+     * 输入区, 与下拉选中值不符。因此先校验卡片存在, 未知类型回退到「无认证」卡片。
+     *
+     * @param type 认证类型 (大小写不敏感; null 或未知类型一律回退 none)
+     */
+    private void showAuthCard(String type) {
+        String name = type == null ? AUTH_NONE : type.trim().toLowerCase(Locale.ROOT);
+        if (!AUTH_NONE.equals(name) && !"basic".equals(name)
+                && !"bearer".equals(name) && !"apikey".equals(name)) {
+            name = AUTH_NONE;
+        }
+        authCardLayout.show(authCardPanel, name);
     }
 
     private JPanel createNoneAuthPanel() {
@@ -796,7 +816,7 @@ public class RequestPanel extends JPanel {
         if (bodyType == null) {
             return null;
         }
-        switch (bodyType.toLowerCase()) {
+        switch (bodyType.toLowerCase(Locale.ROOT)) {
             case BODY_FORM_DATA:
                 return "multipart/form-data";
             case BODY_URLENCODED:
@@ -893,7 +913,7 @@ public class RequestPanel extends JPanel {
             AuthConfig auth = node.getAuth();
             if (auth != null && !auth.isEmpty()) {
                 authTypeCombo.setSelectedItem(auth.getType());
-                authCardLayout.show(authCardPanel, auth.getType().toLowerCase());
+                showAuthCard(auth.getType());
                 if ("basic".equals(auth.getType())) {
                     basicUsernameField.setText(auth.getBasicUsername() != null ? auth.getBasicUsername() : "");
                     basicPasswordField.setText(auth.getBasicPassword() != null ? auth.getBasicPassword() : "");
@@ -981,6 +1001,70 @@ public class RequestPanel extends JPanel {
             return objectMapper.writeValueAsString(parts);
         } catch (Exception e) {
             return "";
+        }
+    }
+
+    /**
+     * 从历史记录回填请求面板 (参数表/请求头/body)。
+     * <p>
+     * 历史快照只包含 method/url/请求头/请求体/body 类型, 不含查询参数与认证配置,
+     * 因此参数表与认证区必须整体清空, 避免残留上一个请求的内容被误发送。
+     * body 以 raw 文本回填 (历史记录不保留 form-data 等结构化内容),
+     * form-data/urlencoded 类型的记录会退化为 raw 文本。
+     *
+     * @param method  历史记录中的请求方法
+     * @param url     历史记录中的 URL
+     * @param headers 历史记录中的请求头
+     * @param body    历史记录中的请求体 (可能为 null)
+     * @param bodyType 历史记录中的 body 类型 (可能为 null)
+     */
+    public void loadFromHistory(String method, String url, List<KeyValue> headers, String body, String bodyType) {
+        loadingRequest = true;
+        try {
+            paramsPanel.setData(new ArrayList<>());
+            headersPanel.setData(headers != null ? new ArrayList<>(headers) : new ArrayList<>());
+
+            // body 类型回填: raw 保持 raw, binary 无法从文本快照还原,
+            // form-data/urlencoded 退化为 raw 文本, 其余 (none) 显式清空
+            String normalizedType = bodyType != null ? bodyType.trim().toLowerCase(Locale.ROOT) : null;
+            String effectiveType;
+            if (BODY_RAW.equals(normalizedType)) {
+                effectiveType = BODY_RAW;
+            } else if (BODY_FORM_DATA.equals(normalizedType) || BODY_URLENCODED.equals(normalizedType)) {
+                effectiveType = BODY_RAW;
+            } else if (BODY_BINARY.equals(normalizedType)) {
+                effectiveType = BODY_NONE;
+            } else {
+                effectiveType = BODY_NONE;
+            }
+            bodyTypeCombo.setSelectedItem(effectiveType);
+            bodyCardLayout.show(bodyCardPanel, effectiveType);
+            if (BODY_NONE.equals(effectiveType) && (body == null || body.isEmpty())) {
+                rawTextArea.setText("");
+                formDataPanel.clear();
+                urlencodedPanel.clear();
+            } else {
+                rawTextArea.setText(body != null ? body : "");
+            }
+            binaryFilePathField.setText("");
+            binaryFileInfoLabel.setText("未选择文件");
+
+            // 认证区快照中不存在, 一律复位为无认证
+            authTypeCombo.setSelectedItem(AUTH_NONE);
+            authCardLayout.show(authCardPanel, AUTH_NONE);
+            basicUsernameField.setText("");
+            basicPasswordField.setText("");
+            bearerTokenField.setText("");
+            apiKeyField.setText("");
+            apiKeyValueField.setText("");
+            apiKeyInCombo.setSelectedItem("header");
+
+            refreshAutoHeaders();
+            // 历史回填无参数表内容: tableHadEntries 复位为 false
+            tableHadEntries = false;
+            currentUrl = url != null ? url : "";
+        } finally {
+            loadingRequest = false;
         }
     }
 

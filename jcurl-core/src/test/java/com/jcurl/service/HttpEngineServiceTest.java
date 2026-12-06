@@ -334,7 +334,8 @@ class HttpEngineServiceTest {
 
         assertEquals(500, response.getStatusCode());
         assertEquals("Internal Server Error", response.getBody());
-        assertTrue(response.isSuccess());
+        // 5xx 视为失败(isSuccess 口径: 2xx-3xx 为成功)
+        assertFalse(response.isSuccess());
     }
 
     @Test
@@ -559,5 +560,40 @@ class HttpEngineServiceTest {
         ResponseData response = httpEngine.execute(new RequestConfig("GET", server.url("/gz").toString()), "test");
         assertEquals(200, response.getStatusCode());
         assertEquals(originalBody, response.getBody());
+    }
+
+    // ===== 回归: URL fragment 不随请求发送 (RFC 3986 / curl 行为) =====
+
+    @Test
+    void shouldStripFragmentFromRequestLine() throws Exception {
+        server.enqueue(new MockResponse().setBody("ok").setResponseCode(200));
+
+        // URL 带 fragment: #frag 是客户端片段, 不应出现在请求行
+        RequestConfig config = new RequestConfig("GET", server.url("/api/test?a=1").toString() + "#frag");
+        ResponseData response = httpEngine.execute(config, "test-fragment");
+
+        assertEquals(200, response.getStatusCode());
+        RecordedRequest recorded = server.takeRequest();
+        assertFalse(recorded.getPath().contains("#"),
+                "请求行不应包含 fragment: " + recorded.getPath());
+        assertTrue(recorded.getPath().contains("/api/test?a=1"),
+                "query 应原样保留: " + recorded.getPath());
+    }
+
+    @Test
+    void shouldStripFragmentWhenParamsTableHasEntries() throws Exception {
+        server.enqueue(new MockResponse().setBody("ok").setResponseCode(200));
+
+        // 参数表非空时重建 query, fragment 同样应被剥离
+        RequestConfig config = new RequestConfig("GET", server.url("/api/test?old=1").toString() + "#frag");
+        config.getParams().add(new QueryParam("new", "2"));
+        ResponseData response = httpEngine.execute(config, "test-fragment-params");
+
+        assertEquals(200, response.getStatusCode());
+        RecordedRequest recorded = server.takeRequest();
+        assertFalse(recorded.getPath().contains("#"),
+                "请求行不应包含 fragment: " + recorded.getPath());
+        assertTrue(recorded.getPath().contains("new=2"),
+                "应以参数表重建 query: " + recorded.getPath());
     }
 }

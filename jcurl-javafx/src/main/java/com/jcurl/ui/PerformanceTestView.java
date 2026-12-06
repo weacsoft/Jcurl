@@ -83,14 +83,30 @@ public class PerformanceTestView {
     // 图表时间轴计数器
     private int chartTimeCounter = 0;
 
+    /**
+     * 后台 IO 线程(单线程守护): 报告导出为磁盘写操作, 放入后台线程执行,
+     * 完成后再经 {@link Platform#runLater} 回 FX 线程弹窗提示, 避免阻塞界面。
+     */
+    private final java.util.concurrent.ExecutorService ioExecutor;
+
     public PerformanceTestView(PerformanceTestService perfService, ReportExporter reportExporter) {
         this.perfService = perfService;
         this.reportExporter = reportExporter;
+        this.ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "performance-test-io");
+            t.setDaemon(true);
+            return t;
+        });
         buildView();
     }
 
     public VBox getRoot() {
         return root;
+    }
+
+    /** 释放视图持有的资源(应用退出时调用): 关闭后台 IO 线程 */
+    public void dispose() {
+        ioExecutor.shutdownNow();
     }
 
     private void buildView() {
@@ -179,7 +195,10 @@ public class PerformanceTestView {
         cancelButton = new Button("■ 取消");
         cancelButton.getStyleClass().add("cancel-button");
         cancelButton.setDisable(true);
-        cancelButton.setOnAction(e -> perfService.cancelTest());
+        cancelButton.setOnAction(e -> {
+            // 取消测试内部会等待引擎线程终止(最长可达数十秒), 放后台执行避免冻结界面
+            ioExecutor.execute(() -> perfService.cancelTest());
+        });
 
         Button exportHtmlBtn = new Button("导出 HTML");
         exportHtmlBtn.setOnAction(e -> exportReport("html"));
@@ -363,30 +382,39 @@ public class PerformanceTestView {
         File file = fileChooser.showSaveDialog(root.getScene().getWindow());
         if (file == null) return;
 
-        try {
-            Path outputPath = file.toPath();
-            switch (format) {
-                case "html" -> reportExporter.exportHtml(snapshot, historySnapshots,
-                        PerformanceTestConfig.builder().requestConfigJson("{}").build(), outputPath);
-                case "json" -> reportExporter.exportJson(snapshot, historySnapshots,
-                        PerformanceTestConfig.builder().requestConfigJson("{}").build(), outputPath);
-                case "csv" -> reportExporter.exportCsv(snapshot, historySnapshots, outputPath);
+        // 快照与配置 JSON 在 FX 线程取值后传入后台线程
+        final MetricsSnapshot exportSnapshot = snapshot;
+        final List<MetricsSnapshot> snapshotsForExport = new ArrayList<>(historySnapshots);
+        // 报告中记录真实测试配置(测试启动时注入的当前请求配置), 缺失时以 "{}" 兜底
+        final String configJson = currentRequestConfigJson != null ? currentRequestConfigJson : "{}";
+        final PerformanceTestConfig exportConfig =
+                PerformanceTestConfig.builder().requestConfigJson(configJson).build();
+        final String name = file.getName();
+
+        // 报告序列化与写磁盘为磁盘 IO, 放后台线程执行, 完成后回 FX 线程提示结果
+        ioExecutor.execute(() -> {
+            try {
+                Path outputPath = file.toPath();
+                switch (format) {
+                    case "html" -> reportExporter.exportHtml(exportSnapshot, snapshotsForExport,
+                            exportConfig, outputPath);
+                    case "json" -> reportExporter.exportJson(exportSnapshot, snapshotsForExport,
+                            exportConfig, outputPath);
+                    case "csv" -> reportExporter.exportCsv(exportSnapshot, snapshotsForExport, outputPath);
+                }
+                Platform.runLater(() -> showInfo("报告已导出: " + name));
+            } catch (Exception e) {
+                log.error("报告导出失败", e);
+                final String msg = e.getMessage();
+                Platform.runLater(() -> showError("导出失败: " + msg));
             }
-            showInfo("报告已导出: " + file.getName());
-        } catch (Exception e) {
-            log.error("报告导出失败", e);
-            showError("导出失败: " + e.getMessage());
-        }
+        });
     }
 
     // ==================== 辅助方法 ====================
 
+    /** 当前请求配置 JSON(点击开始时从 supplier 刷新,导出报告时作为测试配置记录) */
     private String currentRequestConfigJson;
-
-    /** 设置当前请求配置 JSON(由 MainView 在请求构建器发送时注入) */
-    public void setRequestConfigJson(String json) {
-        this.currentRequestConfigJson = json;
-    }
 
     /** 设置请求配置 JSON 供应者(由 MainView 注入,点击开始时调用) */
     public void setRequestConfigSupplier(java.util.function.Supplier<String> supplier) {

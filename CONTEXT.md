@@ -1,6 +1,6 @@
 # Jcurl 领域术语表
 
-> 本文件是 Jcurl 项目的领域语言 glossary，仅记录术语定义，不包含实现细节。
+> 本文件是 Jcurl 项目的领域语言 glossary，以术语定义为主，实现细节仅在与术语边界直接相关处出现。
 
 ---
 
@@ -44,7 +44,7 @@
 
 **MetricsCollectorExtension（指标采集扩展）** — 在性能测试中采集自定义指标的扩展点。
 
-**PluginContext（插件上下文）** — 向插件暴露宿主能力的最小接口：数据目录访问、插件专属数据目录、日志记录。各端（core / Swing / JavaFX）均有对应实现。
+**PluginContext（插件上下文）** — 向插件暴露宿主能力的最小接口：数据目录访问、插件专属数据目录、日志记录。core 与 Swing 各有实现，JavaFX 复用 core 的实现。
 
 ## 设计术语
 

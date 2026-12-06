@@ -123,16 +123,27 @@ public class HttpEngineService {
             RequestExecutorExtension customExecutor = pluginService.findRequestExecutor(config);
             if (customExecutor != null) {
                 ResponseData response = customExecutor.execute(config, pluginService.getPluginContext());
-                // 自动存储 Cookie(按当前集合上下文)
-                cookieService.storeFromResponse(config.getUrl(), response.getHeaders());
+                // 自动存储 Cookie(按最终生效 URL, 重定向链末端)
+                cookieService.storeFromResponse(effectiveUrl(response, config.getUrl()), response.getHeaders());
                 return pluginService.afterResponse(response, config);
             }
         }
 
         TimingEventListener listener = new TimingEventListener();
-        Request request = buildRequest(config);
-
-        Call call = clientFor(config, listener).newCall(request);
+        Request request;
+        Call call;
+        try {
+            // buildRequest 可能抛出 IllegalArgumentException(非法 URL/resolve 配置等),
+            // 在此捕获转为错误响应, 避免异常冒泡导致调用方崩溃
+            request = buildRequest(config);
+            call = clientFor(config, listener).newCall(request);
+        } catch (IllegalArgumentException e) {
+            ResponseData errorResponse = buildErrorResponse(e, listener.getMetrics(), false);
+            if (pluginService != null) {
+                errorResponse = pluginService.afterResponse(errorResponse, config);
+            }
+            return errorResponse;
+        }
 
         if (executionId != null) {
             activeCalls.put(executionId, call);
@@ -141,8 +152,8 @@ public class HttpEngineService {
         try {
             Response response = call.execute();
             ResponseData responseData = parseResponse(response, listener.getMetrics());
-            // 自动存储 Cookie(按当前集合上下文)
-            cookieService.storeFromResponse(config.getUrl(), responseData.getHeaders());
+            // 自动存储 Cookie(按最终生效 URL, 重定向链末端)
+            cookieService.storeFromResponse(effectiveUrl(response, config.getUrl()), responseData.getHeaders());
             // 插件:响应拦截器
             if (pluginService != null) {
                 responseData = pluginService.afterResponse(responseData, config);
@@ -186,8 +197,8 @@ public class HttpEngineService {
             if (customExecutor != null) {
                 try {
                     ResponseData response = customExecutor.execute(finalConfig, pluginService.getPluginContext());
-                    // 自动存储 Cookie(按当前集合上下文)
-                    cookieService.storeFromResponse(finalConfig.getUrl(), response.getHeaders());
+                    // 自动存储 Cookie(按最终生效 URL, 重定向链末端)
+                    cookieService.storeFromResponse(effectiveUrl(response, finalConfig.getUrl()), response.getHeaders());
                     ResponseData intercepted = pluginService.afterResponse(response, finalConfig);
                     return CompletableFuture.completedFuture(intercepted);
                 } catch (Exception e) {
@@ -201,9 +212,18 @@ public class HttpEngineService {
 
         CompletableFuture<ResponseData> future = new CompletableFuture<>();
         TimingEventListener listener = new TimingEventListener();
-        Request request = buildRequest(finalConfig);
-
-        Call call = clientFor(finalConfig, listener).newCall(request);
+        Request request;
+        Call call;
+        try {
+            request = buildRequest(finalConfig);
+            call = clientFor(finalConfig, listener).newCall(request);
+        } catch (IllegalArgumentException e) {
+            ResponseData errorResponse = buildErrorResponse(e, listener.getMetrics(), false);
+            if (pluginService != null) {
+                errorResponse = pluginService.afterResponse(errorResponse, finalConfig);
+            }
+            return CompletableFuture.completedFuture(errorResponse);
+        }
 
         if (executionId != null) {
             activeCalls.put(executionId, call);
@@ -225,8 +245,8 @@ public class HttpEngineService {
                 if (executionId != null) activeCalls.remove(executionId);
                 try {
                     ResponseData responseData = parseResponse(response, listener.getMetrics());
-                    // 自动存储 Cookie(按当前集合上下文)
-                    cookieService.storeFromResponse(finalConfig.getUrl(), responseData.getHeaders());
+                    // 自动存储 Cookie(按最终生效 URL, 重定向链末端)
+                    cookieService.storeFromResponse(effectiveUrl(response, finalConfig.getUrl()), responseData.getHeaders());
                     if (pluginService != null) {
                         responseData = pluginService.afterResponse(responseData, finalConfig);
                     }
@@ -333,14 +353,18 @@ public class HttpEngineService {
             throw new IllegalArgumentException("无效的 URL: " + url);
         }
 
+        // fragment 是客户端片段, 按 RFC 3986 与 curl 行为不随请求发送
+        HttpUrl noFragment = parsed.fragment() != null
+                ? parsed.newBuilder().fragment(null).build() : parsed;
+
         boolean tableHasEntries = params != null && params.stream()
                 .anyMatch(p -> p != null && p.isEnabled() && p.getKey() != null && !p.getKey().trim().isEmpty());
         if (!tableHasEntries) {
             // 表为空: URL 自带 query 原样保留 (CLI 场景)
-            return parsed;
+            return noFragment;
         }
 
-        HttpUrl.Builder urlBuilder = parsed.newBuilder().query(null);
+        HttpUrl.Builder urlBuilder = noFragment.newBuilder().query(null);
         for (QueryParam param : params) {
             if (param != null && param.isEnabled() && param.getKey() != null && !param.getKey().trim().isEmpty()) {
                 urlBuilder.addQueryParameter(param.getKey(),
@@ -429,10 +453,12 @@ public class HttpEngineService {
                             RequestBody.create(bytes, fileMt));
                 } else if (item.getFilePath() != null) {
                     File file = new File(item.getFilePath());
-                    if (file.exists()) {
-                        builder.addFormDataPart(item.getKey(), file.getName(),
-                                RequestBody.create(file, fileMt));
+                    if (!file.exists()) {
+                        // curl 语义: -F name=@missing 是错误(curl exit 26), 不应静默跳过
+                        throw new IllegalArgumentException("表单文件不存在: " + item.getFilePath());
                     }
+                    builder.addFormDataPart(item.getKey(), file.getName(),
+                            RequestBody.create(file, fileMt));
                 }
             } else {
                 builder.addFormDataPart(item.getKey(), item.getValue() != null ? item.getValue() : "");
@@ -474,7 +500,8 @@ public class HttpEngineService {
         }
         File file = new File(bodyConfig.getFilePath());
         if (!file.exists()) {
-            return RequestBody.create("", null);
+            // curl 语义: -T missing 是错误(curl exit 26), 不应静默发送空 body
+            throw new IllegalArgumentException("上传文件不存在: " + bodyConfig.getFilePath());
         }
         return RequestBody.create(file, MediaType.parse("application/octet-stream"));
     }
@@ -546,15 +573,20 @@ public class HttpEngineService {
             if (response.body() != null) {
                 byte[] bytes = response.body().bytes();
                 // 手动解压 gzip/deflate: 默认头发送了 Accept-Encoding, OkHttp 不再自动解压
-                bytes = decompressIfNeeded(bytes, response.header("Content-Encoding"));
+                DecompressResult dr = decompressIfNeeded(bytes, response.header("Content-Encoding"));
+                bytes = dr.bytes;
                 data.setSize(bytes.length);
                 // 判断是否为文本内容(非二进制)
                 if (isTextContent(contentType)) {
-                    data.setBody(new String(bytes, StandardCharsets.UTF_8));
+                    // 按 Content-Type 声明的 charset 解码(缺省 UTF-8), 避免 GBK 等响应乱码
+                    data.setBody(new String(bytes, charsetOf(contentType)));
                 } else {
                     // 二进制内容(图片等): 存 Base64 供 UI 渲染图片预览
                     data.setBody("[Binary Content]");
                     data.setBinaryBase64(Base64.getEncoder().encodeToString(bytes));
+                }
+                if (dr.failed) {
+                    data.setError("响应体解压失败: " + dr.message);
                 }
             }
         } catch (IOException e) {
@@ -572,40 +604,94 @@ public class HttpEngineService {
         if (contentType == null) {
             return true; // 默认按文本处理
         }
-        String lower = contentType.toLowerCase();
+        String lower = contentType.toLowerCase(java.util.Locale.ROOT);
         return lower.contains("text") || lower.contains("json") || lower.contains("xml")
                 || lower.contains("html") || lower.contains("javascript") || lower.contains("form-data")
                 || lower.contains("x-www-form-urlencoded");
     }
 
     /**
+     * 从 Content-Type 头解析字符集。
+     * 未声明或无法识别时回退 UTF-8。
+     */
+    private static java.nio.charset.Charset charsetOf(String contentType) {
+        if (contentType != null) {
+            String lower = contentType.toLowerCase(java.util.Locale.ROOT);
+            int idx = lower.indexOf("charset=");
+            if (idx >= 0) {
+                String name = contentType.substring(idx + "charset=".length()).trim();
+                // 去掉可能的引号与分号后的参数
+                int end = name.indexOf(';');
+                if (end >= 0) {
+                    name = name.substring(0, end);
+                }
+                name = name.replace("\"", "").trim();
+                if (!name.isEmpty()) {
+                    try {
+                        return java.nio.charset.Charset.forName(name);
+                    } catch (Exception ignored) {
+                        // 无法识别的字符集名称, 回退 UTF-8
+                    }
+                }
+            }
+        }
+        return StandardCharsets.UTF_8;
+    }
+
+    /** 解压结果: 字节 + 是否解压失败(失败时保留原始压缩字节供排查) */
+    private static final class DecompressResult {
+        final byte[] bytes;
+        final boolean failed;
+        final String message;
+
+        DecompressResult(byte[] bytes, boolean failed, String message) {
+            this.bytes = bytes;
+            this.failed = failed;
+            this.message = message;
+        }
+    }
+
+    /**
      * 按响应头 Content-Encoding 解压响应体。
      * 由于默认请求头带上了 Accept-Encoding: gzip, deflate, OkHttp 不再自动解压, 需手动处理。
      * deflate 既可能是 zlib 封装(带 2 字节头)也可能是裸 deflate, 此处两种都尝试。
+     * 支持级联编码(如 "gzip, deflate"), 逐层解压; 任一层解压失败时返回原始字节并标记 failed。
      */
-    private byte[] decompressIfNeeded(byte[] bytes, String contentEncoding) {
+    private DecompressResult decompressIfNeeded(byte[] bytes, String contentEncoding) {
         if (bytes == null || bytes.length == 0 || contentEncoding == null || contentEncoding.trim().isEmpty()) {
-            return bytes;
+            return new DecompressResult(bytes, false, null);
         }
-        String enc = contentEncoding.trim().toLowerCase();
-        try {
-            if (enc.contains("gzip")) {
-                try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(bytes))) {
-                    return readAllBytes(gis);
-                }
-            } else if (enc.contains("deflate")) {
-                byte[] out = inflateDeflate(bytes, false);
-                if (out == null) {
-                    out = inflateDeflate(bytes, true);
-                }
-                if (out != null) {
-                    return out;
-                }
+        // 级联编码按服务端应用顺序(逗号分隔, 从右到左解压)
+        String[] layers = contentEncoding.split(",");
+        byte[] current = bytes;
+        for (int i = layers.length - 1; i >= 0; i--) {
+            String enc = layers[i].trim().toLowerCase(java.util.Locale.ROOT);
+            if (enc.isEmpty()) {
+                continue;
             }
-        } catch (IOException e) {
-            log.warn("解压响应体失败 ({}): {}", enc, e.getMessage());
+            try {
+                if (enc.contains("gzip")) {
+                    try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(current))) {
+                        current = readAllBytes(gis);
+                    }
+                } else if (enc.contains("deflate")) {
+                    byte[] out = inflateDeflate(current, false);
+                    if (out == null) {
+                        out = inflateDeflate(current, true);
+                    }
+                    if (out == null) {
+                        return new DecompressResult(bytes, true,
+                                "deflate 数据与 zlib/裸流两种封装均不匹配");
+                    }
+                    current = out;
+                }
+                // 其他编码(如 br/identity)不处理, 保留原字节
+            } catch (IOException e) {
+                log.warn("解压响应体失败 ({}): {}", enc, e.getMessage());
+                return new DecompressResult(bytes, true, e.getMessage());
+            }
         }
-        return bytes;
+        return new DecompressResult(current, false, null);
     }
 
     /**
@@ -658,6 +744,24 @@ public class HttpEngineService {
         }
         log.debug("请求失败: {}", data.getError());
         return data;
+    }
+
+    /**
+     * 取响应的最终生效 URL(重定向链末端), 供 Cookie 存储归属使用。
+     * 自定义执行器插件的 ResponseData 无 finalUrl 字段, 回退到请求 URL。
+     */
+    private static String effectiveUrl(Response response, String fallbackUrl) {
+        try {
+            return response.request().url().toString();
+        } catch (Exception e) {
+            return fallbackUrl;
+        }
+    }
+
+    /** 同上, 从插件 ResponseData 取 finalUrl, 无则回退 */
+    private static String effectiveUrl(com.jcurl.plugin.model.dto.ResponseData responseData, String fallbackUrl) {
+        String fu = responseData.getFinalUrl();
+        return fu != null && !fu.isEmpty() ? fu : fallbackUrl;
     }
 
     // ==================== HttpClient 构建 ====================

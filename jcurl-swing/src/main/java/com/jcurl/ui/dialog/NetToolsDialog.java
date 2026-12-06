@@ -52,6 +52,11 @@ public class NetToolsDialog extends JDialog {
 
     private final JTabbedPane tabbedPane = new JTabbedPane();
 
+    /** 标签页索引常量: 与构造方法中 addTab 的顺序一一对应 */
+    private static final int TAB_NSLOOKUP = 0;
+    private static final int TAB_TCP_PING = 1;
+    private static final int TAB_TELNET = 2;
+
     /** 各标签页的输出区 (与 tabbedPane 的标签一一对应) */
     private final List<JTextArea> tabOutputs = new ArrayList<>();
 
@@ -72,9 +77,6 @@ public class NetToolsDialog extends JDialog {
         tabbedPane.addTab("域名解析", createNslookupTab());
         tabbedPane.addTab("TCP 探测", createTcpPingTab());
         tabbedPane.addTab("Telnet 会话", createTelnetTab());
-        tabbedPane.addChangeListener(e -> {
-            // 输出按当前选中的标签路由 (append 在后台线程调用, 此处只记录索引)
-        });
 
         // fill 使 JTabbedPane 占满整个对话框 (push 在本版本 MigLayout 下不会拉伸组件)
         JPanel root = new JPanel(new MigLayout("insets 10", "[grow, fill]", "[grow, fill]"));
@@ -92,16 +94,34 @@ public class NetToolsDialog extends JDialog {
         });
     }
 
+    /**
+     * 解析端口文本: 必须是 1-65535 的整数, 否则返回 null (调用方据此提示并中止)。
+     */
+    private static Integer parsePort(String portText) {
+        if (portText == null || portText.isEmpty()) {
+            return null;
+        }
+        try {
+            int port = Integer.parseInt(portText.trim());
+            if (port >= 1 && port <= 65535) {
+                return port;
+            }
+            return null;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
     // ==================== 域名解析 ====================
 
     private JPanel createNslookupTab() {
         final JTextField hostField = new JTextField(24);
         hostField.getAccessibleContext().setAccessibleDescription("要解析的主机名或 IP 地址");
         final JButton runButton = new JButton("解析");
-        runButton.addActionListener(e -> async(() -> {
+        runButton.addActionListener(e -> async(TAB_NSLOOKUP, () -> {
             String host = hostField.getText() == null ? "" : hostField.getText().trim();
             if (host.isEmpty()) {
-                append("请输入主机名。\n");
+                append("请输入主机名。\n", TAB_NSLOOKUP);
                 return;
             }
             try {
@@ -112,9 +132,9 @@ public class NetToolsDialog extends JDialog {
                     sb.append("          ").append(record.getAddress())
                             .append("    [").append(record.family()).append(']').append('\n');
                 }
-                append(sb.toString());
+                append(sb.toString(), TAB_NSLOOKUP);
             } catch (Exception ex) {
-                append("无法解析主机: " + ex.getMessage() + "\n");
+                append("无法解析主机: " + ex.getMessage() + "\n", TAB_NSLOOKUP);
             }
         }));
         return wrapTab(
@@ -130,22 +150,20 @@ public class NetToolsDialog extends JDialog {
         portField.setText("443");
         portField.getAccessibleContext().setAccessibleDescription("TCP 端口 (1-65535)");
         final JButton runButton = new JButton("探测");
-        runButton.addActionListener(e -> async(() -> {
+        runButton.addActionListener(e -> async(TAB_TCP_PING, () -> {
             String host = hostField.getText() == null ? "" : hostField.getText().trim();
             String portText = portField.getText() == null ? "" : portField.getText().trim();
             if (host.isEmpty()) {
-                append("请输入主机名或 IP 地址。\n");
+                append("请输入主机名或 IP 地址。\n", TAB_TCP_PING);
                 return;
             }
-            int port;
-            try {
-                port = Integer.parseInt(portText);
-            } catch (NumberFormatException ex) {
-                append("端口必须为 1-65535 的整数。\n");
+            Integer port = parsePort(portText);
+            if (port == null) {
+                append("端口必须为 1-65535 的整数。\n", TAB_TCP_PING);
                 return;
             }
             TcpPing.PingResult result = TcpPing.ping(host, port, 5000);
-            append(result.toString() + "\n");
+            append(result.toString() + "\n", TAB_TCP_PING);
         }));
         return wrapTab(
                 panelRow(new JLabel("主机名:"), hostField, new JLabel("端口:"), portField),
@@ -174,25 +192,23 @@ public class NetToolsDialog extends JDialog {
         sendButton.setEnabled(false);
         commandField.setEnabled(false);
 
-        connectButton.addActionListener(e -> async(() -> {
+        connectButton.addActionListener(e -> async(TAB_TELNET, () -> {
             String host = hostField.getText() == null ? "" : hostField.getText().trim();
             String portText = portField.getText() == null ? "" : portField.getText().trim();
             if (host.isEmpty()) {
-                append("请输入主机名或 IP 地址。\n");
+                append("请输入主机名或 IP 地址。\n", TAB_TELNET);
                 return;
             }
-            int port;
-            try {
-                port = Integer.parseInt(portText);
-            } catch (NumberFormatException ex) {
-                append("端口必须为 1-65535 的整数。\n");
+            Integer port = parsePort(portText);
+            if (port == null) {
+                append("端口必须为 1-65535 的整数。\n", TAB_TELNET);
                 return;
             }
             TelnetClient.Session session;
             try {
                 session = TelnetClient.connect(host, port, 10000, StandardCharsets.UTF_8);
             } catch (Exception ex) {
-                append("连接失败: " + ex.getMessage() + "\n");
+                append("连接失败: " + ex.getMessage() + "\n", TAB_TELNET);
                 return;
             }
             telnetSession = session;
@@ -200,7 +216,7 @@ public class NetToolsDialog extends JDialog {
                 session.setSoTimeout(500);
             } catch (Exception ignored) {
             }
-            append("已连接到 " + host + ":" + port + " — 在下方输入命令并点击发送; 输入 quit 结束会话。\n");
+            append("已连接到 " + host + ":" + port + " — 在下方输入命令并点击发送; 输入 quit 结束会话。\n", TAB_TELNET);
             SwingUtilities.invokeLater(() -> {
                 connectButton.setEnabled(false);
                 sendButton.setEnabled(true);
@@ -211,11 +227,11 @@ public class NetToolsDialog extends JDialog {
             startTelnetReader(session);
         }));
 
-        sendButton.addActionListener(e -> async(() -> {
+        sendButton.addActionListener(e -> async(TAB_TELNET, () -> {
             TelnetClient.Session s = telnetSession;
             String line = commandField.getText() == null ? "" : commandField.getText().trim();
             if (s == null || !s.isOpen()) {
-                append("当前没有活动会话。\n");
+                append("当前没有活动会话。\n", TAB_TELNET);
                 return;
             }
             if (line.isEmpty()) {
@@ -223,14 +239,14 @@ public class NetToolsDialog extends JDialog {
             }
             try {
                 s.sendLine(line);
-                append("> " + line + "\n");
+                append("> " + line + "\n", TAB_TELNET);
             } catch (Exception ex) {
-                append("发送失败: " + ex.getMessage() + "\n");
+                append("发送失败: " + ex.getMessage() + "\n", TAB_TELNET);
             }
             commandField.setText("");
         }));
 
-        closeButton.addActionListener(e -> async(this::closeTelnet));
+        closeButton.addActionListener(e -> async(TAB_TELNET, this::closeTelnet));
 
         return wrapTab(
                 panelRow(new JLabel("主机名:"), hostField, new JLabel("端口:"), portField),
@@ -313,13 +329,13 @@ public class NetToolsDialog extends JDialog {
                         // SO 超时: 本窗口内无数据, 继续轮询
                     }
                     if (buf.length() > 0) {
-                        append(buf.toString());
+                        append(buf.toString(), TAB_TELNET);
                     }
                     if (!session.isOpen()) {
                         break;
                     }
                 }
-                append("\n[连接已断开]\n");
+                append("\n[连接已断开]\n", TAB_TELNET);
             } catch (Exception ignored) {
                 // 会话结束
             }
@@ -335,7 +351,7 @@ public class NetToolsDialog extends JDialog {
             } catch (Exception ignored) {
             }
             telnetSession = null;
-            append("会话已断开。\n");
+            append("会话已断开。\n", TAB_TELNET);
         }
         if (telnetSendButton == null) {
             return;
@@ -351,36 +367,36 @@ public class NetToolsDialog extends JDialog {
 
     // ==================== 公共 ====================
 
-    /** 在后台线程执行任务 (结果通过 {@link #append} 回投 Swing 线程) */
-    private void async(Runnable task) {
+    /**
+     * 在后台线程执行任务, 输出固定路由到 {@code tabIndex} 对应的标签页。
+     * <p>
+     * tabIndex 在任务提交时 (EDT) 捕获, 而非任务完成时读取当前选中标签:
+     * 后台任务完成时用户可能已切换到别的标签页, 按当前选中索引路由会把
+     * 结果写进错误的输出区。
+     */
+    private void async(final int tabIndex, final Runnable task) {
         executor.submit(() -> {
             try {
                 task.run();
             } catch (Exception e) {
-                append("操作失败: " + e.getMessage() + "\n");
+                append("操作失败: " + e.getMessage() + "\n", tabIndex);
             }
         });
     }
 
-    private void append(final String text) {
+    private void append(final String text, final int tabIndex) {
         if (SwingUtilities.isEventDispatchThread()) {
-            doAppend(text);
+            doAppend(text, tabIndex);
         } else {
-            SwingUtilities.invokeLater(() -> doAppend(text));
+            SwingUtilities.invokeLater(() -> doAppend(text, tabIndex));
         }
     }
 
-    private void doAppend(String text) {
-        int idx;
-        try {
-            idx = tabbedPane.getSelectedIndex();
-        } catch (Exception e) {
+    private void doAppend(String text, int tabIndex) {
+        if (tabIndex < 0 || tabIndex >= tabOutputs.size()) {
             return;
         }
-        if (idx < 0 || idx >= tabOutputs.size()) {
-            return;
-        }
-        JTextArea area = tabOutputs.get(idx);
+        JTextArea area = tabOutputs.get(tabIndex);
         area.append(text);
         area.setCaretPosition(area.getDocument().getLength());
     }

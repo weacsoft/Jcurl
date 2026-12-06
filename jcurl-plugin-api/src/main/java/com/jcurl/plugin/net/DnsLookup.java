@@ -17,7 +17,6 @@ public final class DnsLookup {
     /** 单个 DNS 解析结果 */
     public static class DnsRecord {
         private final String hostName;
-        private final String canonicalName;
         private final String address;
         private final boolean loopback;
         private final boolean anyLocal;
@@ -27,7 +26,6 @@ public final class DnsLookup {
 
         DnsRecord(String hostName, InetAddress addr) {
             this.hostName = hostName;
-            this.canonicalName = addr.getCanonicalHostName();
             this.address = addr.getHostAddress();
             this.loopback = addr.isLoopbackAddress();
             this.anyLocal = addr.isAnyLocalAddress();
@@ -37,7 +35,6 @@ public final class DnsLookup {
         }
 
         public String getHostName() { return hostName; }
-        public String getCanonicalName() { return canonicalName; }
         public String getAddress() { return address; }
         public boolean isLoopback() { return loopback; }
         public boolean isAnyLocal() { return anyLocal; }

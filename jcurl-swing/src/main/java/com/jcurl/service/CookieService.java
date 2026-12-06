@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -430,7 +431,14 @@ public class CookieService {
             CookieFileData data = new CookieFileData();
             data.setCollectionId(currentCollectionId);
             data.setCookies(getAllCookiesFlat());
-            objectMapper.writeValue(file.toFile(), data);
+            // 先写同目录临时文件, 成功后原子移动覆盖, 避免进程中途被杀导致截断损坏
+            Path temp = Files.createTempFile(cookiesDir, "cookies-", ".json.tmp");
+            try {
+                objectMapper.writeValue(temp.toFile(), data);
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
         } catch (IOException e) {
             log.warn("保存 Cookie 失败: {}", e.getMessage());
         }

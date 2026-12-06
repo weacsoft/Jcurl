@@ -66,6 +66,9 @@ public class PerformanceTestEngine {
     /** 活跃 VU Future 列表(用于动态管理) */
     private final List<Future<?>> activeVus = new CopyOnWriteArrayList<>();
 
+    /** 当前活跃 VU 计数(VU 退出时递减, 供调度器精确判断目标并发) */
+    private final AtomicInteger activeVuCount = new AtomicInteger(0);
+
     /** 指标采集器 */
     private MetricsCollector metricsCollector;
 
@@ -172,7 +175,7 @@ public class PerformanceTestEngine {
 
             // 计算目标 VU 数
             int targetVuCount = vuScheduler.getTargetVuCount(elapsed);
-            int currentVuCount = activeVus.size();
+            int currentVuCount = activeVuCount.get();
 
             // 增加 VU
             while (currentVuCount < targetVuCount && !cancelled.get()) {
@@ -188,7 +191,9 @@ public class PerformanceTestEngine {
                 MetricsSnapshot snapshot = metricsCollector.snapshot();
                 metricsCallback.accept(snapshot);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // 捕获 Error 而非仅 Exception: 调度回调中的任何失败都不应导致
+            // scheduleAtFixedRate 静默取消全部后续周期
             log.error("调度周期异常", e);
         }
     }
@@ -198,18 +203,32 @@ public class PerformanceTestEngine {
      */
     private void submitVu() {
         int vuId = vuIdGenerator.getAndIncrement();
+        activeVuCount.incrementAndGet();
         Future<?> future = vuExecutor.submit(() -> runVu(vuId));
         activeVus.add(future);
     }
 
     /**
      * VU 工作循环:持续执行请求直到测试结束或取消。
+     * <p>
+     * 每个 VU 以递增序号运行;当调度目标低于该序号时自然退出(WAVE/STAIRS/RAMP_UP
+     * 模型的并发随之升降)。退出时在 finally 中递减活跃计数, 保证调度器看到的
+     * 并发数始终反映真实在跑的 VU 数量。
      */
     private void runVu(int vuId) {
         try {
             // 反序列化请求配置(每个 VU 独立副本,避免并发修改)
             RequestConfig requestConfig = objectMapper.readValue(
                     config.getRequestConfigJson(), RequestConfig.class);
+
+            // 应用用户配置的请求超时(否则 read 超时锁死在引擎默认值)
+            if (config.getRequestTimeoutSeconds() > 0) {
+                int timeoutMs = config.getRequestTimeoutSeconds() * 1000;
+                requestConfig.setReadTimeoutMs(timeoutMs);
+                if (requestConfig.getCallTimeoutMs() == null) {
+                    requestConfig.setCallTimeoutMs(timeoutMs);
+                }
+            }
 
             while (running.get() && !cancelled.get()) {
                 // 检查是否超过目标 VU 数(多余的 VU 退出)
@@ -250,6 +269,8 @@ public class PerformanceTestEngine {
             }
         } catch (Exception e) {
             log.error("VU-{} 异常退出", vuId, e);
+        } finally {
+            activeVuCount.decrementAndGet();
         }
     }
 

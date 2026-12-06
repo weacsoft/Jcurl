@@ -1,6 +1,6 @@
 # Jcurl 项目交接文档(Swing 模块)
 
-> 最后更新: 2026-11-28(2026-11 依赖升级、bug 修复与全面审查)
+> 最后更新: 2026-12-06(2026-11-29 第二轮全仓审计修复、v0.1.0 发布与文档修订)
 > 项目路径: `D:\0code\Java\JCurl`(本文档描述其中的 Swing 模块 `jcurl-swing`,JDK 8 / Win7 兼容;项目另含 core / javafx / plugin-api / plugin-demo 模块)
 
 ---
@@ -48,7 +48,7 @@ D:\0code\Java\JCurl\
 │       ├── plugin/model/
 │       │   ├── dto/                           # RequestConfig / ResponseData 等
 │       │   └── component/                     # Header / QueryParam / RequestBody / FormItem / AuthConfig
-│       └── plugin/net/                        # DnsLookup / TcpPing / TelnetClient (纯 JDK 网络工具)
+│       └── plugin/net/                        # DnsLookup / ResolveDns / TcpPing / TelnetClient (纯 JDK 网络工具)
 ├── jcurl-core/                                # 核心后端 + curl 兼容 CLI (JDK 8, 无 Spring)
 │   └── src/main/java/com/jcurl/
 │       ├── cli/                               # CurlArgParser / CliLauncher (含网络工具子命令)
@@ -276,7 +276,8 @@ mvn package
 
 ### 待实现 / 可改进
 - [ ] 请求标签页 (多 Tab 同时打开多个请求)
-- [ ] OpenAPI 3.0 导入/导出
+- [x] OpenAPI 3.0 导入
+- [ ] OpenAPI 3.0 导出
 - [ ] 负载模型 rampup/spike/peak 的完整实现 (目前 fixed 已完成)
 - [ ] 数据驱动测试 (CSV/JSON 数据文件映射到变量)
 - [ ] 性能测试报告导出 (HTML/JSON/CSV)
@@ -294,7 +295,7 @@ mvn package
 1. **存储从 SQLite 迁移到 JSON**: v1 用 SQLite+JPA，v2 改为纯 JSON 文件存储，每个 Collection/Environment 一个文件，天然支持 Git
 2. **Content-Type 自动管理**: 不要在 headers 面板中修改数据，而是在 `buildConfig()` 时计算并合并，避免切换 body 类型时 Content-Type 累积
 3. **Content-Type 累积 bug 修复**: 彻底移除 `updateAutoContentType()` 方法，改为构建时计算
-4. **LazyInitializationException**: v1 用 JPA 时 @OneToMany 默认 LAZY 导致问题，v2 已移除 JPA 不存在此问题
+4. **LazyInitializationException**: v1 用 JPA 时 @OneToMany 默认 LAZY 导致问题，v2 已移除 JPA，改用 JSON 文件存储
 5. **Jackson 多态序列化**: `CollectionItem` 使用 `@JsonTypeInfo` + `@JsonSubTypes` 实现文件夹/请求的多态序列化
 6. **JavaTimeModule**: HistoryRecord 含 LocalDateTime，必须注册 `jackson-datatype-jsr310`
 7. **KeyValueTablePanel 复用**: Params、Headers、urlencoded Body 都复用此组件，通过 `setKeySuggestions()` 和 `setData()` 定制
@@ -307,8 +308,8 @@ mvn package
 - UI 语言: **全中文**
 - 技术栈: PHP, Java(熟练),jblade/jaravel 框架
 - 文档: 不要引用未上传到 GitHub 的文件
-- 插件分类: 远程执行与热重载应为独立插件组
-- 插件依赖: 热重载和远程执行插件应依赖 SpringBoot,但不强依赖 jaravel 相关函数
+- 插件分类: 远程执行与热重载应为独立插件组(历史偏好,2026-11 前)
+- 插件依赖: 热重载和远程执行插件应依赖 SpringBoot,但不强依赖 jaravel 相关函数(历史偏好,2026-11 前)
 - jblade 开发: 增强原生表达式编译能力，而非添加 PHP 转换层
 - 迁移系统: 参考 weacsoft/database-all-support 仓库的实现方式
 

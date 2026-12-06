@@ -373,6 +373,19 @@ public class ImportExportService {
             "(?:-d|--data|--data-raw)\\s+(?:(['\"])([\\s\\S]+?)\\1|(\\S+))");
 
     /**
+     * 从 cURL 命令中剥离可能携带 URL 的参数体(-d/--data/--data-raw 的取值与 -H 头取值),
+     * 供 URL 提取使用。避免把数据里的 URL(如 {@code -d "callback=https://x"})误认为请求目标。
+     *
+     * @param cmd 已合并多行的 cURL 命令
+     * @return 剥离数据/头参数后的命令文本
+     */
+    private static String stripCurlPayloads(String cmd) {
+        String result = CURL_DATA_PATTERN.matcher(cmd).replaceAll("-d '' ");
+        result = CURL_HEADER_PATTERN.matcher(result).replaceAll("-H '' ");
+        return result;
+    }
+
+    /**
      * 导入 cURL 命令为 RequestNode。
      *
      * @param curlCommand cURL 命令字符串
@@ -389,27 +402,32 @@ public class ImportExportService {
 
         // 解析 Method
         String method = "GET";
+        boolean methodExplicitlySet = false;
         Matcher methodMatcher = CURL_METHOD_PATTERN.matcher(cmd);
         if (methodMatcher.find()) {
             method = methodMatcher.group(1).toUpperCase();
+            methodExplicitlySet = true;
         }
 
-        // 解析 URL: 优先匹配 http(s):// 开头,其次匹配 --url 标志
+        // 解析 URL: 先从命令中剥离 -d/--data/--data-raw 的参数体与 -H 头参数,
+        // 避免把数据里的 URL(如 -d "callback=https://x")误认为请求目标
+        String cmdForUrl = stripCurlPayloads(cmd);
         String url = "";
-        Matcher urlMatcher = CURL_URL_PATTERN.matcher(cmd);
+        Matcher urlMatcher = CURL_URL_PATTERN.matcher(cmdForUrl);
         if (urlMatcher.find()) {
             url = urlMatcher.group(1);
         } else {
-            Matcher urlFlagMatcher = CURL_URL_FLAG_PATTERN.matcher(cmd);
+            Matcher urlFlagMatcher = CURL_URL_FLAG_PATTERN.matcher(cmdForUrl);
             if (urlFlagMatcher.find()) {
                 url = urlFlagMatcher.group(1);
             }
         }
 
-        // 如果有 -d 且没有指定 method,默认 POST
+        // 如果有 -d 且没有显式指定 method,默认 POST(curl 语义);
+        // 显式 -X GET -d 时保留 GET,不改写方法语义
         Matcher dataMatcher = CURL_DATA_PATTERN.matcher(cmd);
         boolean hasData = dataMatcher.find();
-        if (hasData && method.equals("GET")) {
+        if (hasData && !methodExplicitlySet && method.equals("GET")) {
             method = "POST";
         }
 
@@ -516,6 +534,50 @@ public class ImportExportService {
                     hNode.put("key", h.getKey());
                     hNode.put("value", h.getValue());
                     if (!h.isEnabled()) hNode.put("disabled", true);
+                }
+            }
+
+            // Auth(导出认证配置, 保证往返一致; 导入端 :215 起可解析)
+            AuthConfig auth = request.getAuth();
+            if (auth != null && auth.getType() != null && !"none".equals(auth.getType())
+                    && !"inherit".equals(auth.getType())) {
+                ObjectNode authNode = requestNode.putObject("auth");
+                authNode.put("type", auth.getType());
+                switch (auth.getType()) {
+                    case "basic": {
+                        ArrayNode basicArray = authNode.putArray("basic");
+                        ObjectNode u = basicArray.addObject();
+                        u.put("key", "username");
+                        u.put("value", auth.getUsername() != null ? auth.getUsername() : "");
+                        ObjectNode p = basicArray.addObject();
+                        p.put("key", "password");
+                        p.put("value", auth.getPassword() != null ? auth.getPassword() : "");
+                        break;
+                    }
+                    case "bearer": {
+                        ArrayNode bearerArray = authNode.putArray("bearer");
+                        ObjectNode t = bearerArray.addObject();
+                        t.put("key", "token");
+                        t.put("value", auth.getToken() != null ? auth.getToken() : "");
+                        break;
+                    }
+                    case "apikey": {
+                        ArrayNode apiArray = authNode.putArray("apikey");
+                        ObjectNode k = apiArray.addObject();
+                        k.put("key", "key");
+                        k.put("value", auth.getKey() != null ? auth.getKey() : "");
+                        ObjectNode v = apiArray.addObject();
+                        v.put("key", "value");
+                        v.put("value", auth.getValue() != null ? auth.getValue() : "");
+                        if (auth.getAddTo() != null) {
+                            ObjectNode in = apiArray.addObject();
+                            in.put("key", "in");
+                            in.put("value", auth.getAddTo());
+                        }
+                        break;
+                    }
+                    default:
+                        break;
                 }
             }
 

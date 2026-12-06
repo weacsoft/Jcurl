@@ -219,10 +219,13 @@ public class PluginManager {
     /**
      * 加载单个 .jar 插件: 使用 URLClassLoader 加载 JAR,扫描所有 .class 文件查找 ExtensionPoint 实现。
      * 不使用 ServiceLoader SPI 机制,改为直接类扫描查找 ExtensionPoint 实现类。
+     * <p>
+     * synchronized: 与卸载/重载路径共用实例锁, 保证「先卸载同名旧版本再加载」
+     * 两步之间不被其他线程插入。
      *
      * @param jarFile .jar 文件路径
      */
-    public void loadJarPlugin(Path jarFile) {
+    public synchronized void loadJarPlugin(Path jarFile) {
         String pluginId = pluginIdFromJarFile(jarFile);
         String filePath = jarFile.toString();
 
@@ -270,10 +273,14 @@ public class PluginManager {
 
     /**
      * 卸载指定插件: 取消注册扩展点、关闭 ClassLoader、从列表移除。
+     * <p>
+     * synchronized: 与 reloadPlugin/reloadAll 共用实例锁, 避免「卸载关闭
+     * ClassLoader」与「重载/并发的卸载-加载」交错, 导致扩展实例在活跃列表与
+     * 已关闭的 ClassLoader 之间状态错乱。
      *
      * @param pluginId 插件 ID
      */
-    public void unloadPlugin(String pluginId) {
+    public synchronized void unloadPlugin(String pluginId) {
         PluginEntry entry = loadedPlugins.remove(pluginId);
         if (entry == null) {
             log.warn("卸载插件失败: 插件不存在 {}", pluginId);
@@ -336,10 +343,13 @@ public class PluginManager {
 
     /**
      * 重载指定插件 (先卸载再加载)。
+     * <p>
+     * synchronized: 整段「卸载 → 重新加载」在实例锁内完成, 避免重载期间
+     * 其他线程插入卸载或加载, 产生扩展实例重复注册或 ClassLoader 提前关闭。
      *
      * @param pluginId 插件 ID
      */
-    public void reloadPlugin(String pluginId) throws Exception {
+    public synchronized void reloadPlugin(String pluginId) throws Exception {
         PluginEntry entry = loadedPlugins.get(pluginId);
         if (entry == null || entry.filePath == null) {
             throw new IllegalArgumentException("插件不存在: " + pluginId);
@@ -357,8 +367,11 @@ public class PluginManager {
 
     /**
      * 重载所有插件。
+     * <p>
+     * synchronized: 与单个重载路径共用实例锁; 遍历前快照 keySet, 避免遍历期间
+     * 其他线程修改 loadedPlugins。
      */
-    public void reloadAll() {
+    public synchronized void reloadAll() {
         for (String pluginId : new ArrayList<>(loadedPlugins.keySet())) {
             try {
                 reloadPlugin(pluginId);
@@ -399,6 +412,9 @@ public class PluginManager {
 
     /**
      * 应用所有活跃的请求拦截器。
+     * <p>
+     * 活跃扩展列表本身是 CopyOnWriteArrayList (线程安全、迭代器弱一致),
+     * 直接遍历即可, 无需额外快照。
      *
      * @param config 共享请求配置 (可修改)
      * @return 修改后的共享请求配置

@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -102,7 +103,12 @@ public class CollectionStore {
      * 保存集合到 JSON 文件。
      * <p>
      * 文件名由集合名称安全化生成 (如 "订单服务.json"), 若名称为空则使用 id。
-     * 若集合曾以不同名称保存, 会先按 id 查找并删除旧文件, 避免残留。
+     * 名称安全化可能使不同集合映射到同一文件名 (如 "API v1.0" 与 "API v1_0"),
+     * 发生碰撞时在文件名后追加 id 前几位以保证唯一。
+     * <p>
+     * 写入流程: 先写同目录临时文件, 成功后原子移动到目标路径;
+     * 新文件落盘后才删除同一 id 的旧文件 (名称变更场景),
+     * 避免"先删后写"在写入失败时把旧数据一并丢失。
      *
      * @param collection 集合对象
      */
@@ -112,16 +118,39 @@ public class CollectionStore {
         }
         try {
             Files.createDirectories(collectionsDir);
-            // 若名称变更, 先删除旧文件 (按 id 匹配)
-            deleteByIdQuietly(collection.getId());
             String baseName = (collection.getName() != null && !collection.getName().trim().isEmpty())
                     ? sanitizeFileName(collection.getName())
                     : collection.getId();
-            Path file = collectionsDir.resolve(baseName + ".json");
-            objectMapper.writeValue(file.toFile(), collection);
+            Path file = resolveUniqueFile(baseName, collection.getId());
+            Path temp = Files.createTempFile(collectionsDir, baseName + ".", ".json.tmp");
+            try {
+                objectMapper.writeValue(temp.toFile(), collection);
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+            // 新文件写入成功后再清理同一 id 的旧文件 (仅名称变更时存在)
+            deleteByIdQuietly(collection.getId(), file);
         } catch (IOException e) {
             log.warn("保存集合失败: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 按目标文件名解析唯一存储路径: 同名碰撞 (不同名称安全化后相同) 时追加 id 短前缀消歧。
+     */
+    private Path resolveUniqueFile(String baseName, String id) {
+        Path file = collectionsDir.resolve(baseName + ".json");
+        if (!Files.exists(file) || baseName.equals(id)) {
+            return file;
+        }
+        // 文件名被占用但属于另一集合: 以 id 前 8 位消歧, 仍冲突则追加纳秒后缀
+        String unique = baseName + "_" + (id.length() > 8 ? id.substring(0, 8) : id);
+        file = collectionsDir.resolve(unique + ".json");
+        if (!Files.exists(file)) {
+            return file;
+        }
+        return collectionsDir.resolve(unique + "_" + Long.toHexString(System.nanoTime()) + ".json");
     }
 
     /**
@@ -132,18 +161,24 @@ public class CollectionStore {
      * @param id 集合 ID
      */
     public void delete(String id) {
-        deleteByIdQuietly(id);
+        deleteByIdQuietly(id, null);
     }
 
     /**
      * 静默删除指定 id 对应的集合文件 (不抛异常)。
+     *
+     * @param id           集合 ID
+     * @param keepExcluded 删除时跳过的路径 (本次刚写入的新文件), 可为 null
      */
-    private void deleteByIdQuietly(String id) {
+    private void deleteByIdQuietly(String id, Path keepExcluded) {
         if (id == null || !Files.isDirectory(collectionsDir)) {
             return;
         }
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(collectionsDir, "*.json")) {
             for (Path file : stream) {
+                if (keepExcluded != null && file.equals(keepExcluded)) {
+                    continue;
+                }
                 CollectionFile collection = readFile(file);
                 if (collection != null && id.equals(collection.getId())) {
                     Files.deleteIfExists(file);

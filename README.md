@@ -31,7 +31,7 @@ Jcurl is a desktop HTTP API client inspired by Postman, with a curl-compatible C
 | `jcurl-swing` | Legacy GUI (Win7+) | Swing, FlatLaf, JDK 8 (no Spring) |
 | `jcurl-plugin-demo` | Demo JAR plugin | JDK 8 |
 
-> **Plugin compatibility**: Plugins are identical across all versions (Swing/JavaFX/CLI). One `.java` or `.jar` plugin file works everywhere without modification.
+> **Plugin compatibility**: Plugins are built against the shared plugin-api, and the four core extension points behave consistently across Swing/JavaFX/CLI. The core-only `RequestExecutorExtension` takes effect only in `jcurl-core`.
 
 ### Features
 
@@ -39,12 +39,12 @@ Jcurl is a desktop HTTP API client inspired by Postman, with a curl-compatible C
 - **Dual GUI** — JavaFX (modern) + Swing (legacy Win7-compatible)
 - **Syntax highlighting** — JSON / XML / HTML via RichTextFX
 - **Cookie management** — Per-collection cookie isolation, auto Set-Cookie parsing
-- **Environment variables** — `{{variable}}` with auto-completion, built-in `$timestamp`, `$uuid`, `$randomInt`
-- **Plugin system** — Java source plugins compiled at runtime, 4 extension points
+- **Environment variables** — `{{variable}}` with auto-completion, built-in `{{$timestamp}}`, `{{$uuid}}`, `{{$randomInt}}`, `{{$datetime}}`
+- **Plugin system** — Java source plugins compiled at runtime, 4 shared extension points (plus a core-only `RequestExecutorExtension`)
 - **Performance testing** — Concurrent requests, percentile stats (p50/p90/p99)
-- **Collection management** — Drag-and-drop reordering, import/export (Postman v2.1, OpenAPI 3.0, cURL)
-- **Auto headers** — 6 default headers with per-header checkbox disable
-- **Network diagnostics** — CLI subcommands `nslookup` (DNS), `ping`/`tcping` (TCP connect probe), `telnet` (interactive session); Swing GUI "工具 → 网络工具" dialog with the same three tools
+- **Collection management** — Drag-and-drop reordering, import (Postman v2.1, OpenAPI 3.0, cURL) / export (Postman v2.1, cURL)
+- **Auto headers** — 5 static default headers plus a body-derived Content-Type; automatic headers shown read-only in the UI
+- **Network diagnostics** — CLI subcommands `nslookup` (DNS), `ping`/`tcping` (TCP connect probe), `telnet` (interactive session); the Swing GUI provides the same tools via "工具 → 网络工具", and the JavaFX GUI has a dedicated network-tools tab
 - **curl semantics** — no redirect following unless `-L`; TLS certificate verification by default (`-k` to skip); `--resolve` custom DNS; decimal-second `--max-time`/`--connect-timeout`; `%{url_effective}` reports the final URL after redirects
 
 ### Screenshots
@@ -135,7 +135,7 @@ java -jar jcurl-core.jar telnet 127.0.0.1 25
 
 ### Plugin Development
 
-Create a `.java` file implementing any of the 4 extension points:
+Create a `.java` file implementing any of the 4 shared extension points:
 
 ```java
 @JcurlPlugin(name = "My Plugin", version = "1.0.0")
@@ -163,7 +163,8 @@ jcurl/
 ├── jcurl-plugin-api/        # Shared plugin API (JDK 8)
 │   └── src/main/java/com/jcurl/
 │       ├── plugin/model/    # Header, RequestConfig, ResponseData, TimingMetrics
-│       └── plugin/          # ExtensionPoint, JcurlPlugin, PluginContext, 4 extension interfaces
+│       ├── plugin/          # ExtensionPoint, JcurlPlugin, PluginContext, 4 extension interfaces
+│       └── plugin/net/      # DnsLookup, ResolveDns, TcpPing, TelnetClient (pure-JDK network tools)
 ├── jcurl-core/              # Core + CLI
 │   └── src/main/java/com/jcurl/
 │       ├── cli/             # CurlArgParser, CliLauncher
@@ -210,7 +211,7 @@ Jcurl 是一个受 Postman 启发的桌面 HTTP API 客户端，同时提供 cur
 | `jcurl-swing` | 旧版图形界面 (Win7+) | Swing, FlatLaf, JDK 8 (无 Spring) |
 | `jcurl-plugin-demo` | JAR 插件示例 | JDK 8 |
 
-> **插件兼容性**：插件在所有版本（Swing/JavaFX/CLI）中完全一致，同一个 `.java` 或 `.jar` 插件文件无需任何修改即可在所有版本运行。
+> **插件兼容性**：插件基于共享的 plugin-api 开发，4 个核心扩展点在 Swing/JavaFX/CLI 各版本中行为一致；core 专属的 `RequestExecutorExtension` 扩展点仅在 `jcurl-core` 生效。
 
 ### 功能特性
 
@@ -218,12 +219,12 @@ Jcurl 是一个受 Postman 启发的桌面 HTTP API 客户端，同时提供 cur
 - **双图形界面** — JavaFX（现代版）+ Swing（旧版 Win7 兼容）
 - **语法高亮** — RichTextFX 实现 JSON / XML / HTML 语法高亮
 - **Cookie 管理** — 按集合隔离，自动解析 Set-Cookie 并在后续请求中携带
-- **环境变量** — `{{variable}}` 自动补全，内置 `$timestamp`、`$uuid`、`$randomInt` 动态函数
-- **插件系统** — 运行时编译 Java 源码插件，支持 4 大扩展点
+- **环境变量** — `{{variable}}` 自动补全，内置 `{{$timestamp}}`、`{{$uuid}}`、`{{$randomInt}}`、`{{$datetime}}` 动态函数
+- **插件系统** — 运行时编译 Java 源码插件，支持 4 个共享扩展点；另有 1 个仅 core 生效的请求执行器扩展点（RequestExecutorExtension）
 - **性能测试** — 并发请求，百分位统计（p50/p90/p99）
-- **集合管理** — 拖拽排序，支持导入/导出（Postman v2.1、OpenAPI 3.0、cURL）
-- **自动请求头** — 6 个默认头自动合并，每个头可单独 CheckBox 取消
-- **网络诊断** — CLI 子命令 `nslookup`（DNS 解析）、`ping`/`tcping`（TCP 连通探测）、`telnet`（交互式会话）；Swing 界面"工具 → 网络工具"对话框提供同等功能
+- **集合管理** — 拖拽排序，支持导入（Postman v2.1、OpenAPI 3.0、cURL）/导出（Postman v2.1、cURL）
+- **自动请求头** — 5 个静态默认头 + 按 body 类型推导的 Content-Type；自动头在界面中只读展示
+- **网络诊断** — CLI 子命令 `nslookup`（DNS 解析）、`ping`/`tcping`（TCP 连通探测）、`telnet`（交互式会话）；Swing 界面"工具 → 网络工具"对话框与 JavaFX 界面网络工具页均提供同等功能
 - **curl 语义** — 未提供 `-L` 时不自动跟随重定向；默认执行 TLS 证书验证（`-k` 跳过）；`--resolve` 自定义 DNS；`--max-time`/`--connect-timeout` 支持小数秒；`%{url_effective}` 返回重定向后的最终 URL
 
 ### 运行截图
@@ -308,7 +309,7 @@ java -jar jcurl-core.jar -F "file=@photo.jpg" -F "name=hello" https://httpbin.or
 
 ### 插件开发
 
-创建一个 `.java` 文件，实现 4 大扩展点中的任意一个：
+创建一个 `.java` 文件，实现 4 个共享扩展点中的任意一个：
 
 ```java
 @JcurlPlugin(name = "我的插件", version = "1.0.0")

@@ -100,6 +100,12 @@ public class LoadTestDialog extends JDialog {
     /** 集合下拉框项对应的 ID 列表 (与 collectionCombo 索引对齐, 第一项 "请选择" 为 null) */
     private final List<String> collectionIds = new ArrayList<>();
 
+    /** 当前测试的后台 worker: 关闭对话框时据此判断是否仍在收尾 */
+    private SwingWorker<LoadTestResult, Void> pendingWorker;
+
+    /** 关闭对话框时测试是否已请求停止: 为 true 时等待 worker 收尾后自动 dispose */
+    private boolean closeOnFinish = false;
+
     public LoadTestDialog(JFrame parent, LoadTestService loadTestService,
                           CollectionService collectionService) {
         super(parent, "性能测试", false);
@@ -327,10 +333,13 @@ public class LoadTestDialog extends JDialog {
         // 开始测试
         startButton.addActionListener(e -> startTest());
 
-        // 停止测试
+        // 停止测试: 只置停止标志, 不立即恢复按钮状态;
+        // 「开始」按钮保持禁用, 直到旧测试的 worker.done() 确认收尾 (避免并发双测试)
         stopButton.addActionListener(e -> {
             loadTestService.stop();
-            statusTestStopped();
+            stopButton.setEnabled(false);
+            pauseButton.setEnabled(false);
+            resumeButton.setEnabled(false);
         });
 
         // 暂停
@@ -347,7 +356,7 @@ public class LoadTestDialog extends JDialog {
             pauseButton.setEnabled(true);
         });
 
-        // 关闭
+        // 关闭: 测试运行中时先确认并请求停止, 等 worker 收尾后再关闭对话框
         closeButton.addActionListener(e -> {
             if (loadTestService.isRunning()) {
                 int confirm = JOptionPane.showConfirmDialog(this,
@@ -357,11 +366,19 @@ public class LoadTestDialog extends JDialog {
                     return;
                 }
                 loadTestService.stop();
+                closeOnFinish = true;
+                // 不立即 dispose: worker.done() 会在测试收尾后自动关闭;
+                // 若用户等待过久可再次点击「关闭」强制退出
+                if (pendingWorker != null && !pendingWorker.isDone()) {
+                    closeButton.setText("收尾中, 再次点击强制关闭");
+                    return;
+                }
             }
             dispose();
         });
 
-        // 窗口关闭时停止测试
+        // 窗口关闭时停止测试 (对话框随系统关闭按钮销毁, 无法等待收尾,
+        // worker.done() 中对已销毁对话框的弹窗已做 isDisplayable 防护)
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
@@ -449,6 +466,7 @@ public class LoadTestDialog extends JDialog {
 
         // 重置结果显示
         resetResults();
+        closeOnFinish = false;
 
         // 切换按钮状态
         statusTestRunning();
@@ -472,18 +490,34 @@ public class LoadTestDialog extends JDialog {
 
             @Override
             protected void done() {
+                // 恢复按钮状态 (此前「停止」只置了停止标志, 收尾确认后才恢复「开始」)
                 statusTestStopped();
+                closeButton.setText("关闭");
                 try {
                     LoadTestResult result = get();
+                    if (result == null) {
+                        JOptionPane.showMessageDialog(LoadTestDialog.this,
+                                "已有性能测试在运行, 本次启动被拒绝。",
+                                "未启动", JOptionPane.WARNING_MESSAGE);
+                        return;
+                    }
                     showResults(result);
                 } catch (Exception e) {
                     log.error("性能测试执行异常", e);
-                    JOptionPane.showMessageDialog(LoadTestDialog.this,
-                            "测试执行异常: " + e.getMessage(),
-                            "错误", JOptionPane.ERROR_MESSAGE);
+                    // 对话框可能已被关闭销毁, 此时不再弹窗 (避免作用于已 dispose 的组件)
+                    if (isDisplayable()) {
+                        JOptionPane.showMessageDialog(LoadTestDialog.this,
+                                "测试执行异常: " + e.getMessage(),
+                                "错误", JOptionPane.ERROR_MESSAGE);
+                    }
+                }
+                // 关闭对话框时若测试已停止, 收尾完成后自动关闭
+                if (closeOnFinish && !loadTestService.isRunning()) {
+                    dispose();
                 }
             }
         };
+        pendingWorker = worker;
         worker.execute();
     }
 

@@ -13,8 +13,6 @@ import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
-import javax.swing.RowSorter;
-import javax.swing.SortOrder;
 import javax.swing.SwingUtilities;
 import javax.swing.event.TableModelEvent;
 import javax.swing.event.TableModelListener;
@@ -25,11 +23,8 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -161,24 +156,12 @@ public class KeyValueTablePanel extends JPanel {
         t.getColumnModel().getColumn(2).setPreferredWidth(200);
         t.getColumnModel().getColumn(3).setPreferredWidth(150);
 
-        // 表头点击排序: 点击表头切换升序/降序
+        // 表头点击排序: 使用 JTable 内建 TableRowSorter (点击表头自动切换升序/降序/不排序)。
+        // 不得再叠加自定义表头监听器: JTable 默认监听器与自定义监听器会先后触发两次
+        // setSortKeys, 自定义逻辑读取的是默认监听器刚更新过的状态, 两次求值叠加后
+        // 方向与用户预期相反 (点一次看似无排序或方向错乱)。
         sorter = new TableRowSorter<>(tableModel);
         t.setRowSorter(sorter);
-        t.getTableHeader().addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                int column = t.columnAtPoint(e.getPoint());
-                if (column < 0) {
-                    return;
-                }
-                int modelColumn = t.convertColumnIndexToModel(column);
-                SortOrder current = sorter.getSortKeys().isEmpty()
-                        ? SortOrder.UNSORTED
-                        : sorter.getSortKeys().get(0).getSortOrder();
-                SortOrder next = current == SortOrder.ASCENDING ? SortOrder.DESCENDING : SortOrder.ASCENDING;
-                sorter.setSortKeys(Collections.singletonList(new RowSorter.SortKey(modelColumn, next)));
-            }
-        });
 
         return t;
     }
@@ -621,7 +604,20 @@ public class KeyValueTablePanel extends JPanel {
      * 表格模式下会先清理空行 (key 和 value 都为空的行), 保留至少一个空行供输入。
      */
     public List<KeyValue> getData() {
-        cleanEmptyRows();
+        return getData(true);
+    }
+
+    /**
+     * 从当前视图获取数据, 可选择是否先清理空行。
+     *
+     * @param clean true 时先清理空行 (发送/保存路径); false 时直接读取
+     *              (数据变更回调路径 — 此时可能刚添加了一个尚未输入的空行,
+     *              若清理会把新行立即删除, 用户无法录入)
+     */
+    public List<KeyValue> getData(boolean clean) {
+        if (clean) {
+            cleanEmptyRows();
+        }
         if (textMode) {
             return parseFromText(textArea.getText());
         }
@@ -633,15 +629,22 @@ public class KeyValueTablePanel extends JPanel {
      * 不添加空行 — 用户通过"添加行"按钮自行添加。文本模式下不做处理。
      * <p>
      * 在 {@link #getData()} 时自动调用, 也可在 focusLost 等场景手动调用。
+     * 正在编辑中的行不参与清理 — 编辑器的 view→model 索引在行被移除后会失效,
+     * 提交时可能写错行或越界。
      */
     public void cleanEmptyRows() {
         if (textMode) {
             return;
         }
+        final int editingModelRow = table.isEditing()
+                ? table.convertRowIndexToModel(table.getEditingRow()) : -1;
         suppressCallback = true;
         try {
             // 从后往前移除 key 和 value 都为空的行 (跳过自动默认头行)
             for (int i = tableModel.getRowCount() - 1; i >= autoRowCount; i--) {
+                if (i == editingModelRow) {
+                    continue;
+                }
                 String key = (String) tableModel.getValueAt(i, 1);
                 String value = (String) tableModel.getValueAt(i, 2);
                 boolean keyEmpty = (key == null || key.trim().isEmpty());

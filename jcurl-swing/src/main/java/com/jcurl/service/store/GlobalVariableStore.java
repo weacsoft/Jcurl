@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -75,7 +76,8 @@ public class GlobalVariableStore {
     }
 
     /**
-     * 序列化并写入 globals.json。
+     * 序列化并原子写入 globals.json: 先写同目录临时文件, 成功后移动覆盖目标文件,
+     * 避免进程中途被杀导致 JSON 截断损坏。
      */
     private void writeData(GlobalVariableData data) {
         try {
@@ -83,7 +85,13 @@ public class GlobalVariableStore {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            objectMapper.writeValue(globalsFile.toFile(), data);
+            Path temp = Files.createTempFile(parent, "globals", ".json.tmp");
+            try {
+                objectMapper.writeValue(temp.toFile(), data);
+                Files.move(temp, globalsFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
         } catch (IOException e) {
             log.warn("保存全局变量失败: {}", e.getMessage());
         }

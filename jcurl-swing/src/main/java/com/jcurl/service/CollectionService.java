@@ -171,11 +171,15 @@ public class CollectionService {
 
     /**
      * 更新请求节点。
+     *
+     * @return true 表示已在集合中找到并替换该请求;
+     *         false 表示集合中不存在该 id (节点游离于集合之外, 如刚导入的 cURL 请求
+     *         或已被删除的当前请求), 此时不做任何写入
      */
-    public void updateRequest(String collectionId, RequestNode requestNode) {
+    public boolean updateRequest(String collectionId, RequestNode requestNode) {
         CollectionFile collection = collectionStore.load(collectionId);
         if (collection == null) {
-            return;
+            return false;
         }
         CollectionItem item = collection.findItem(requestNode.getId());
         if (item != null && item.isRequest()) {
@@ -189,7 +193,9 @@ public class CollectionService {
                 collection.getItems().set(index, requestNode);
             }
             collectionStore.save(collection);
+            return true;
         }
+        return false;
     }
 
     /**

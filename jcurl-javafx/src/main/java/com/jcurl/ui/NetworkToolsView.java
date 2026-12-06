@@ -177,7 +177,7 @@ public class NetworkToolsView {
                 runLater(() -> {
                     dnsData.clear();
                     for (DnsLookup.DnsRecord r : records) {
-                        dnsData.add(new DnsRow(r.getCanonicalName(), r.getAddress(), r.family()));
+                        dnsData.add(new DnsRow(host, r.getAddress(), r.family()));
                     }
                     dnsStatusLabel.setText("解析成功, 共 " + records.size() + " 条记录");
                 });

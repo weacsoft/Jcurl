@@ -27,6 +27,9 @@ import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayInputStream;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -67,6 +70,13 @@ public class ResponseView implements ResponseListener {
 
     private final ObjectMapper objectMapper;
 
+    /** 图片预览后台线程(单线程守护): 二进制响应的 Base64 解码在后台执行,
+     * 完成后经 {@link Platform#runLater} 回 FX 线程构造 Image, 避免大图冻 UI。 */
+    private final ExecutorService imagePreviewExecutor;
+
+    /** 图片预览世代号: 每次响应递增, 回写前校验以丢弃过期结果 */
+    private final AtomicLong imagePreviewSeq = new AtomicLong();
+
     private VBox root;
     private Label statusCodeLabel;
     private Label statusTextLabel;
@@ -102,6 +112,11 @@ public class ResponseView implements ResponseListener {
 
     public ResponseView(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+        this.imagePreviewExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "response-image-preview");
+            t.setDaemon(true);
+            return t;
+        });
         buildView();
     }
 
@@ -123,6 +138,7 @@ public class ResponseView implements ResponseListener {
         } catch (Exception e) {
             log.warn("释放 WebView 预览资源失败", e);
         }
+        imagePreviewExecutor.shutdownNow();
     }
 
     // ==================== UI 构建 ====================
@@ -526,17 +542,39 @@ public class ResponseView implements ResponseListener {
         }
 
         // 图片预览
+        final long seq = imagePreviewSeq.incrementAndGet();
         if (response.getBinaryBase64() != null) {
-            try {
-                byte[] bytes = Base64.getDecoder().decode(response.getBinaryBase64());
-                Image image = new Image(new ByteArrayInputStream(bytes));
-                imageView.setImage(image);
-                imageBtn.setDisable(false);
-            } catch (Exception e) {
-                log.warn("图片预览加载失败", e);
-                imageBtn.setDisable(true);
-                imageView.setImage(null);
-            }
+            // Base64 解码大图形在 FX 线程同步执行会冻 UI 数秒, 移到后台线程;
+            // 期间收到新响应(世代号变化)时丢弃过期结果, 不回写 UI
+            String base64 = response.getBinaryBase64();
+            imagePreviewExecutor.submit(() -> {
+                byte[] bytes;
+                try {
+                    bytes = Base64.getDecoder().decode(base64);
+                } catch (Exception e) {
+                    log.warn("图片预览加载失败", e);
+                    Platform.runLater(() -> {
+                        if (seq == imagePreviewSeq.get()) {
+                            imageBtn.setDisable(true);
+                            imageView.setImage(null);
+                        }
+                    });
+                    return;
+                }
+                Platform.runLater(() -> {
+                    if (seq != imagePreviewSeq.get()) {
+                        return;
+                    }
+                    try {
+                        imageView.setImage(new Image(new ByteArrayInputStream(bytes)));
+                        imageBtn.setDisable(false);
+                    } catch (Exception e) {
+                        log.warn("图片预览加载失败", e);
+                        imageBtn.setDisable(true);
+                        imageView.setImage(null);
+                    }
+                });
+            });
         } else {
             imageBtn.setDisable(true);
             imageView.setImage(null);

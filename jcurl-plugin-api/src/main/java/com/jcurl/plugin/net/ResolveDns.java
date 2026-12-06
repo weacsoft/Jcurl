@@ -70,13 +70,23 @@ public final class ResolveDns {
         String portPart;
         String addrPart;
         if (tail.startsWith("[")) {
-            // 无端口 + 括号 IPv6: host:[::1]
+            // 括号 IPv6: host:[::1] 或 host:[::1]:443
             int close = tail.indexOf(']');
             if (close < 0) {
                 throw new IllegalArgumentException("无效的 --resolve 地址(缺少右方括号): " + resolve);
             }
-            portPart = "";
-            addrPart = tail.substring(0, close + 1);
+            String afterBracket = tail.substring(close + 1);
+            if (afterBracket.isEmpty()) {
+                portPart = "";
+                addrPart = tail.substring(0, close + 1);
+            } else if (afterBracket.startsWith(":")) {
+                // host:[::1]:443 — 括号后接端口
+                portPart = afterBracket.substring(1);
+                addrPart = tail.substring(0, close + 1);
+            } else {
+                throw new IllegalArgumentException(
+                        "无效的 --resolve 地址(右方括号后只允许冒号加端口): " + resolve);
+            }
         } else {
             int secondColon = tail.indexOf(':');
             if (secondColon >= 0) {
@@ -108,6 +118,7 @@ public final class ResolveDns {
 
     /**
      * 校验地址段为合法 IP 字面量: IPv6 须为 {@code [::1]} 括号形式, 裸 IPv6(含冒号)与主机名一律拒绝。
+     * 校验仅做字面量模式匹配, 不触发 DNS 解析。
      *
      * @param addrPart 地址段原始文本
      * @param original 原始 --resolve 值(用于错误信息)
@@ -129,12 +140,36 @@ public final class ResolveDns {
         if (a.indexOf(':') >= 0) {
             throw new IllegalArgumentException("无效的 --resolve 地址(IPv6 须用 [::1] 括号形式): " + original);
         }
-        try {
-            InetAddress.getByName(a);
-        } catch (UnknownHostException e) {
-            throw new IllegalArgumentException("无效的 --resolve 地址: " + a);
+        // 必须是 IP 字面量(点分十进制 IPv4), 主机名一律拒绝 — 不触发 DNS
+        if (!isIpv4Literal(a)) {
+            throw new IllegalArgumentException(
+                    "无效的 --resolve 地址(须为 IP 字面量, 不接受主机名): " + a);
         }
         return a;
+    }
+
+    /** 判断是否为合法的点分十进制 IPv4 字面量(纯字面量校验, 不触发 DNS)。 */
+    private static boolean isIpv4Literal(String a) {
+        String[] parts = a.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String p : parts) {
+            if (p.isEmpty() || p.length() > 3) {
+                return false;
+            }
+            for (int i = 0; i < p.length(); i++) {
+                char c = p.charAt(i);
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+            }
+            int v = Integer.parseInt(p);
+            if (v > 255) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 将地址字面量解析为 {@link InetAddress}(IPv6 方括号已去除)。 */

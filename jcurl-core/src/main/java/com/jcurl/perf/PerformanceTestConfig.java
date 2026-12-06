@@ -34,9 +34,6 @@ public class PerformanceTestConfig {
     /** 请求超时时间(秒) */
     private int requestTimeoutSeconds = 30;
 
-    /** 并发线程池大小(通常等于 maxVus) */
-    private int threadPoolSize = 10;
-
     // Getters
     public String getRequestConfigJson() { return requestConfigJson; }
     public LoadModel getLoadModel() { return loadModel; }
@@ -47,7 +44,6 @@ public class PerformanceTestConfig {
     public int getWaveCycles() { return waveCycles; }
     public int getRequestIntervalMs() { return requestIntervalMs; }
     public int getRequestTimeoutSeconds() { return requestTimeoutSeconds; }
-    public int getThreadPoolSize() { return threadPoolSize; }
 
     public static Builder builder() {
         return new Builder();
@@ -65,7 +61,6 @@ public class PerformanceTestConfig {
         public Builder waveCycles(int cycles) { config.waveCycles = cycles; return this; }
         public Builder requestIntervalMs(int ms) { config.requestIntervalMs = ms; return this; }
         public Builder requestTimeoutSeconds(int seconds) { config.requestTimeoutSeconds = seconds; return this; }
-        public Builder threadPoolSize(int size) { config.threadPoolSize = size; return this; }
 
         public PerformanceTestConfig build() {
             if (config.requestConfigJson == null) {

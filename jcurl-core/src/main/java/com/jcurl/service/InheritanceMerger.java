@@ -119,7 +119,7 @@ public class InheritanceMerger {
     }
 
     private boolean isAbsoluteUrl(String url) {
-        String lower = url.toLowerCase();
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
         return lower.startsWith("http://") || lower.startsWith("https://");
     }
 
@@ -147,7 +147,7 @@ public class InheritanceMerger {
         if (collectionHeaders != null) {
             for (Header h : collectionHeaders) {
                 if (h.getKey() != null && !h.getKey().trim().isEmpty()) {
-                    merged.put(h.getKey().toLowerCase(), copyHeader(h));
+                    merged.put(h.getKey().toLowerCase(java.util.Locale.ROOT), copyHeader(h));
                 }
             }
         }
@@ -156,7 +156,7 @@ public class InheritanceMerger {
         if (requestHeaders != null) {
             for (Header h : requestHeaders) {
                 if (h.getKey() != null && !h.getKey().trim().isEmpty()) {
-                    merged.put(h.getKey().toLowerCase(), copyHeader(h));
+                    merged.put(h.getKey().toLowerCase(java.util.Locale.ROOT), copyHeader(h));
                 }
             }
         }

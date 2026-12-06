@@ -103,6 +103,11 @@ public class EnvironmentView {
         return root;
     }
 
+    /** 释放视图持有的资源(应用退出时调用): 关闭后台 IO 线程 */
+    public void dispose() {
+        ioExecutor.shutdownNow();
+    }
+
     // ==================== UI 构建 ====================
 
     private void buildView() {

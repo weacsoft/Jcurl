@@ -58,7 +58,7 @@ public class DefaultHeaderProvider {
         if (bodyType == null) {
             return null;
         }
-        String t = bodyType.trim().toLowerCase();
+        String t = bodyType.trim().toLowerCase(java.util.Locale.ROOT);
         switch (t) {
             case "x-www-form-urlencoded":
                 return "application/x-www-form-urlencoded";
@@ -98,7 +98,7 @@ public class DefaultHeaderProvider {
         if (auth == null || auth.getType() == null) {
             return null;
         }
-        String type = auth.getType().trim().toLowerCase();
+        String type = auth.getType().trim().toLowerCase(java.util.Locale.ROOT);
         switch (type) {
             case "basic": {
                 String user = auth.getUsername() == null ? "" : auth.getUsername();
@@ -118,7 +118,7 @@ public class DefaultHeaderProvider {
                 return autoHeader(AUTH, "Bearer " + token);
             }
             case "apikey": {
-                String in = auth.getAddTo() == null ? "header" : auth.getAddTo().trim().toLowerCase();
+                String in = auth.getAddTo() == null ? "header" : auth.getAddTo().trim().toLowerCase(java.util.Locale.ROOT);
                 if (!"header".equals(in)) {
                     // query 模式不产生请求头
                     return null;

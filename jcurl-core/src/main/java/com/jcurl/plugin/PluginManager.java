@@ -146,7 +146,7 @@ public class PluginManager {
             unloadPlugin(pluginId);
         }
 
-        String sourceCode = new String(Files.readAllBytes(sourceFile));
+        String sourceCode = new String(Files.readAllBytes(sourceFile), java.nio.charset.StandardCharsets.UTF_8);
         String cleanedCode = stripComments(sourceCode);
 
         // 编译
@@ -241,11 +241,12 @@ public class PluginManager {
             while (entries.hasMoreElements()) {
                 java.util.jar.JarEntry entry = entries.nextElement();
                 String entryName = entry.getName();
-                if (!entryName.endsWith(".class") || entryName.contains("$")) {
-                    // 跳过内部类(后面会通过 getDeclaredClasses 查找)
+                if (!entryName.endsWith(".class")) {
                     continue;
                 }
                 String className = entryName.substring(0, entryName.length() - 6).replace('/', '.');
+                // 跳过非静态内部类/匿名类(其外层类实例化时才可用; 静态嵌套类含 "$" 但可独立加载)
+                // 统一策略: 尝试加载, 失败记 debug 跳过
                 try {
                     Class<?> clazz = classLoader.loadClass(className);
                     if (ExtensionPoint.class.isAssignableFrom(clazz) && !clazz.isInterface()
@@ -258,7 +259,7 @@ public class PluginManager {
                         }
                     }
                 } catch (Exception e) {
-                    log.warn("加载 JAR 中的类失败: {}", className, e);
+                    log.debug("跳过 JAR 中的类: {}", className);
                 }
             }
         }
@@ -400,10 +401,19 @@ public class PluginManager {
         }
     }
 
-    /** 从文件名生成插件 ID(去掉 .java 后缀) */
+    /**
+     * 从文件名生成插件 ID(去掉 .java 后缀)。
+     * Java 源码插件要求文件名与顶层公开类名一致(Java 语言规范),
+     * 含点的文件名(如 "My.Plugin.java")无法构成合法类名, 直接拒绝。
+     */
     private String pluginIdFromFile(Path file) {
         String fileName = file.getFileName().toString();
-        return fileName.substring(0, fileName.length() - 5);
+        String id = fileName.substring(0, fileName.length() - 5);
+        if (id.indexOf('.') >= 0) {
+            throw new IllegalArgumentException(
+                    "插件文件名不能包含点号(须与顶层类名一致): " + fileName);
+        }
+        return id;
     }
 
     /** 从 JAR 文件名生成插件 ID(去掉 .jar 后缀) */

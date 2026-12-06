@@ -59,12 +59,14 @@ public class HistoryService {
      * 记录一次请求/响应到历史。
      * <p>
      * 自动裁剪: 记录后若超过上限,删除最旧的记录。
+     * <p>
+     * 全程加锁: 负载测试等多线程并发记录时,load-modify-save 若不加锁会互相覆盖。
      *
      * @param config   请求配置(已合并继承、已解析变量)
      * @param response 响应数据
      * @return 已创建的 HistoryRecord
      */
-    public HistoryRecord record(RequestConfig config, ResponseData response) {
+    public synchronized HistoryRecord record(RequestConfig config, ResponseData response) {
         HistoryStore historyStore = loadStore();
 
         HistoryRecord record = buildRecord(config, response);
@@ -153,7 +155,7 @@ public class HistoryService {
      * @param id 记录 ID
      * @return 是否删除成功
      */
-    public boolean deleteHistory(String id) {
+    public synchronized boolean deleteHistory(String id) {
         HistoryStore historyStore = loadStore();
         boolean removed = historyStore.getRecords().removeIf(r -> id.equals(r.getId()));
         if (removed) {
@@ -166,7 +168,7 @@ public class HistoryService {
     /**
      * 清空所有历史记录。
      */
-    public void clearHistory() {
+    public synchronized void clearHistory() {
         HistoryStore historyStore = new HistoryStore();
         historyStore.setLimit(properties.getHistoryLimit());
         saveStore(historyStore);
@@ -186,6 +188,7 @@ public class HistoryService {
 
     /**
      * 从 RequestConfig + ResponseData 构建 HistoryRecord。
+     * body/auth/headers 均做深拷贝,避免历史记录与请求配置共享可变引用。
      */
     private HistoryRecord buildRecord(RequestConfig config, ResponseData response) {
         HistoryRecord record = new HistoryRecord();
@@ -198,8 +201,8 @@ public class HistoryService {
         record.setName(generateName(config));
         record.setParams(copyParams(config.getParams()));
         record.setHeaders(copyHeaders(config.getHeaders()));
-        record.setBody(config.getBody());
-        record.setAuth(config.getAuth());
+        record.setBody(copyBody(config.getBody()));
+        record.setAuth(copyAuth(config.getAuth()));
         record.setFollowRedirects(config.isFollowRedirects());
         record.setInsecure(config.isInsecure());
         record.setConnectTimeoutMs(config.getConnectTimeoutMs());
@@ -291,7 +294,58 @@ public class HistoryService {
     }
 
     private boolean containsIgnoreCase(String text, String keyword) {
-        return text != null && text.toLowerCase().contains(keyword);
+        return text != null && text.toLowerCase(java.util.Locale.ROOT).contains(keyword);
+    }
+
+    /** 深拷贝请求体(formItems 逐条复制,避免历史记录与请求配置共享可变引用) */
+    private RequestBody copyBody(RequestBody src) {
+        if (src == null) {
+            return null;
+        }
+        RequestBody copy = new RequestBody();
+        copy.setType(src.getType());
+        copy.setContent(src.getContent());
+        copy.setRawType(src.getRawType());
+        copy.setRawContentType(src.getRawContentType());
+        copy.setFilePath(src.getFilePath());
+        copy.setFileContent(src.getFileContent());
+        if (src.getFormItems() != null) {
+            List<com.jcurl.plugin.model.component.FormItem> items = new ArrayList<>();
+            for (com.jcurl.plugin.model.component.FormItem item : src.getFormItems()) {
+                if (item == null) {
+                    continue;
+                }
+                com.jcurl.plugin.model.component.FormItem c = new com.jcurl.plugin.model.component.FormItem();
+                c.setKey(item.getKey());
+                c.setValue(item.getValue());
+                c.setType(item.getType());
+                c.setFilePath(item.getFilePath());
+                c.setFileContent(item.getFileContent());
+                c.setFileName(item.getFileName());
+                c.setMimeType(item.getMimeType());
+                c.setEnabled(item.isEnabled());
+                c.setDescription(item.getDescription());
+                items.add(c);
+            }
+            copy.setFormItems(items);
+        }
+        return copy;
+    }
+
+    /** 深拷贝认证配置,避免历史记录与请求配置共享可变引用 */
+    private AuthConfig copyAuth(AuthConfig src) {
+        if (src == null) {
+            return null;
+        }
+        AuthConfig copy = new AuthConfig();
+        copy.setType(src.getType());
+        copy.setUsername(src.getUsername());
+        copy.setPassword(src.getPassword());
+        copy.setToken(src.getToken());
+        copy.setKey(src.getKey());
+        copy.setValue(src.getValue());
+        copy.setAddTo(src.getAddTo());
+        return copy;
     }
 
     private List<QueryParam> copyParams(List<QueryParam> src) {
@@ -325,12 +379,14 @@ public class HistoryService {
     }
 
     private HistoryStore loadStore() {
-        HistoryStore store = this.store.read(HISTORY_FILE, HistoryStore.class);
-        if (store == null) {
-            store = new HistoryStore();
-            store.setLimit(properties.getHistoryLimit());
+        HistoryStore loaded = this.store.read(HISTORY_FILE, HistoryStore.class);
+        if (loaded == null) {
+            // 文件不存在(首次使用)与文件损坏均返回空存储;
+            // record/delete 的写路径由 HistoryStoreService 的损坏检测保护, 不会静默覆盖损坏文件
+            loaded = new HistoryStore();
+            loaded.setLimit(properties.getHistoryLimit());
         }
-        return store;
+        return loaded;
     }
 
     private void saveStore(HistoryStore historyStore) {

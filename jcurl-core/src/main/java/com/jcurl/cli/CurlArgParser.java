@@ -394,6 +394,10 @@ public class CurlArgParser {
 
         // 处理 -F: multipart/form-data
         if (hasForm) {
+            // curl 语义: -F 隐含 POST (与 -d 一致); 未显式 -X 时设置
+            if (!methodExplicitlySet) {
+                config.setMethod("POST");
+            }
             RequestBody body = new RequestBody("form-data");
             body.setFormItems(formItems);
             config.setBody(body);

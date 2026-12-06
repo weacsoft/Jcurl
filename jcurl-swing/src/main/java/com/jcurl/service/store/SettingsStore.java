@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 /**
  * 设置存储 — 负责 {@link Settings} 的 JSON 文件持久化。
@@ -50,6 +51,9 @@ public class SettingsStore {
 
     /**
      * 保存用户设置到 settings.json。
+     * <p>
+     * 先写同目录临时文件, 成功后原子移动覆盖目标文件,
+     * 避免进程中途被杀导致 JSON 截断损坏。
      *
      * @param settings 设置对象
      */
@@ -62,7 +66,13 @@ public class SettingsStore {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            objectMapper.writeValue(settingsFile.toFile(), settings);
+            Path temp = Files.createTempFile(parent, "settings", ".json.tmp");
+            try {
+                objectMapper.writeValue(temp.toFile(), settings);
+                Files.move(temp, settingsFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
         } catch (IOException e) {
             log.warn("保存设置失败: {}", e.getMessage());
         }

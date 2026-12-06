@@ -70,6 +70,7 @@ import java.awt.event.KeyEvent;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -433,10 +434,13 @@ public class MainFrame extends JFrame {
             statusLabel.setText("已加载: " + node.getName());
         });
 
-        // 选中历史记录时加载 method + url
+        // 选中历史记录时回填完整请求面板 (参数/请求头/body/认证),
+        // 避免残留上一个请求的内容被误发送 (历史快照不含参数与认证, 这两区清空复位)
         sidebarPanel.setOnHistorySelected(history -> {
             methodCombo.setSelectedItem(history.getMethod());
             urlField.setText(history.getUrl() != null ? history.getUrl() : "");
+            requestPanel.loadFromHistory(history.getMethod(), history.getUrl(),
+                    history.getRequestHeaders(), history.getRequestBody(), history.getBodyType());
             statusLabel.setText("历史: " + history.getMethod() + " " + history.getUrl());
         });
 
@@ -460,7 +464,7 @@ public class MainFrame extends JFrame {
 
         // 工具栏的 method/url 覆盖请求面板
         Object method = methodCombo.getSelectedItem();
-        config.setMethod(method != null ? method.toString().trim().toUpperCase() : "GET");
+        config.setMethod(method != null ? method.toString().trim().toUpperCase(java.util.Locale.ROOT) : "GET");
         config.setUrl(urlField.getText());
 
         if (config.getUrl() == null || config.getUrl().trim().isEmpty()) {
@@ -549,7 +553,7 @@ public class MainFrame extends JFrame {
 
         RequestConfig config = requestPanel.buildConfig();
         Object method = methodCombo.getSelectedItem();
-        config.setMethod(method != null ? method.toString().trim().toUpperCase() : "GET");
+        config.setMethod(method != null ? method.toString().trim().toUpperCase(java.util.Locale.ROOT) : "GET");
         config.setUrl(urlField.getText());
 
         RequestNode node = currentRequestNode;
@@ -563,9 +567,35 @@ public class MainFrame extends JFrame {
         node.setAuth(config.getAuth());
 
         try {
-            collectionService.updateRequest(currentCollectionId, node);
-            statusLabel.setText("已保存: " + node.getName());
-            sidebarPanel.refreshTree();
+            boolean updated = collectionService.updateRequest(currentCollectionId, node);
+            if (updated) {
+                statusLabel.setText("已保存: " + node.getName());
+                sidebarPanel.refreshTree();
+            } else {
+                // 节点不在当前集合中 (游离节点或已被删除): 不静默失败,
+                // 询问用户是否将其作为新请求加入当前集合
+                int choice = JOptionPane.showOptionDialog(this,
+                        "请求「" + node.getName() + "」已不在当前集合中。\n是否将其作为新请求保存到当前集合?",
+                        "无法按原请求保存", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE,
+                        null, new Object[]{"另存为新请求", "放弃保存"}, "另存为新请求");
+                if (choice == JOptionPane.YES_OPTION) {
+                    // 复制为新节点 (新 id), 避免旧 id 与其他集合中的同名请求冲突
+                    RequestNode saved = collectionService.createRequest(currentCollectionId, null, node.getName());
+                    saved.setMethod(node.getMethod());
+                    saved.setUrl(node.getUrl());
+                    saved.setParams(node.getParams());
+                    saved.setHeaders(node.getHeaders());
+                    saved.setBodyType(node.getBodyType());
+                    saved.setBodyContent(node.getBodyContent());
+                    saved.setRawContentType(node.getRawContentType());
+                    saved.setAuth(node.getAuth());
+                    collectionService.updateRequest(currentCollectionId, saved);
+                    statusLabel.setText("已另存为新请求: " + saved.getName());
+                    sidebarPanel.refreshTree();
+                } else {
+                    statusLabel.setText("未保存: 请求已不在集合中");
+                }
+            }
         } catch (Exception e) {
             JOptionPane.showMessageDialog(this, "保存请求失败: " + e.getMessage(),
                     "错误", JOptionPane.ERROR_MESSAGE);
@@ -727,15 +757,34 @@ public class MainFrame extends JFrame {
         JFileChooser fileChooser = new JFileChooser();
         fileChooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("JSON 文件", "json"));
         if (fileChooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            try {
-                String jsonText = new String(Files.readAllBytes(fileChooser.getSelectedFile().toPath()), StandardCharsets.UTF_8);
-                CollectionFile collection = PostmanImporter.importCollection(jsonText, objectMapper);
-                collectionService.saveCollection(collection);
-                sidebarPanel.refreshTree();
-                statusLabel.setText("已导入集合: " + collection.getName());
-            } catch (Exception e) {
-                JOptionPane.showMessageDialog(this, "导入失败: " + e.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
-            }
+            // 读文件 + 全量解析 + 写盘放入后台线程, 避免大集合导入时冻结界面
+            final java.nio.file.Path sourceFile = fileChooser.getSelectedFile().toPath();
+            statusLabel.setText("正在导入集合...");
+            SwingWorker<CollectionFile, Void> worker = new SwingWorker<CollectionFile, Void>() {
+                @Override
+                protected CollectionFile doInBackground() throws Exception {
+                    String jsonText = new String(Files.readAllBytes(sourceFile), StandardCharsets.UTF_8);
+                    CollectionFile collection = PostmanImporter.importCollection(jsonText, objectMapper);
+                    collectionService.saveCollection(collection);
+                    return collection;
+                }
+
+                @Override
+                protected void done() {
+                    try {
+                        CollectionFile collection = get();
+                        sidebarPanel.refreshTree();
+                        statusLabel.setText("已导入集合: " + collection.getName());
+                    } catch (Exception e) {
+                        Throwable cause = e.getCause() != null ? e.getCause() : e;
+                        JOptionPane.showMessageDialog(MainFrame.this,
+                                "导入失败: " + cause.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+                        log.error("导入 Postman 集合失败", cause);
+                        statusLabel.setText("导入失败");
+                    }
+                }
+            };
+            worker.execute();
         }
     }
 
@@ -760,7 +809,19 @@ public class MainFrame extends JFrame {
                     if (fileChooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
                         try {
                             String json = CollectionExporter.exportToJson(c, objectMapper);
-                            Files.write(fileChooser.getSelectedFile().toPath(), json.getBytes(StandardCharsets.UTF_8));
+                            // 先写同目录临时文件再原子移动, 避免写一半失败损坏用户文件
+                            java.nio.file.Path target = fileChooser.getSelectedFile().toPath();
+                            java.nio.file.Path parent = target.getParent();
+                            java.nio.file.Path temp = Files.createTempFile(
+                                    parent != null ? parent : java.nio.file.Paths.get("."),
+                                    c.getName(), ".json.tmp");
+                            try {
+                                Files.write(temp, json.getBytes(StandardCharsets.UTF_8));
+                                Files.move(temp, target,
+                                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                            } finally {
+                                Files.deleteIfExists(temp);
+                            }
                             statusLabel.setText("已导出: " + fileChooser.getSelectedFile().getName());
                         } catch (Exception e) {
                             JOptionPane.showMessageDialog(this, "导出失败: " + e.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);

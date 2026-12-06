@@ -11,8 +11,8 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -30,6 +30,9 @@ public class HistoryService {
 
     private final HistoryStore historyStore;
     private final SettingsStore settingsStore;
+
+    /** 历史记录写路径互斥锁: record 的 load-modify-save 全程串行, 防止并发调用互相覆盖。 */
+    private final Object writeLock = new Object();
 
     public HistoryService(HistoryStore historyStore, SettingsStore settingsStore) {
         this.historyStore = historyStore;
@@ -65,16 +68,19 @@ public class HistoryService {
         history.setResponseTime(response.getResponseTime());
         history.setResponseSize(response.getResponseSize());
 
-        // 添加并执行容量限制
-        List<HistoryRecord> all = historyStore.loadAll();
-        all.add(0, history); // 新记录插入头部
+        // 添加并执行容量限制: 整个 load-modify-save 过程持锁串行,
+        // 防止负载测试等多线程并发完成时互相覆盖丢失记录
+        synchronized (writeLock) {
+            List<HistoryRecord> all = historyStore.loadAll();
+            all.add(0, history); // 新记录插入头部
 
-        int limit = settingsStore.load().getHistoryLimit();
-        if (all.size() > limit) {
-            all = new ArrayList<>(all.subList(0, limit));
+            int limit = settingsStore.load().getHistoryLimit();
+            if (all.size() > limit) {
+                all = new ArrayList<>(all.subList(0, limit));
+            }
+
+            historyStore.saveAll(all);
         }
-
-        historyStore.saveAll(all);
         return history;
     }
 
@@ -110,7 +116,7 @@ public class HistoryService {
         for (HistoryRecord h : all) {
             if (keyword != null && !keyword.trim().isEmpty()) {
                 String url = h.getUrl() != null ? h.getUrl() : "";
-                if (!url.toLowerCase().contains(keyword.toLowerCase())) {
+                if (!url.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))) {
                     continue;
                 }
             }

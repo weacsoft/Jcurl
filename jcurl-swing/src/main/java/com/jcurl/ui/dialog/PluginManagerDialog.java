@@ -34,6 +34,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 插件管理对话框 — 查看和管理已加载插件的全功能界面。
@@ -324,7 +325,7 @@ public class PluginManagerDialog extends JDialog {
     private void installPlugin() {
         FileDialog fileDialog = new FileDialog(this, "选择插件文件 (.java 或 .jar)", FileDialog.LOAD);
         fileDialog.setFilenameFilter((dir, name) ->
-                name.toLowerCase().endsWith(".jar") || name.toLowerCase().endsWith(".java"));
+                name.toLowerCase(Locale.ROOT).endsWith(".jar") || name.toLowerCase(Locale.ROOT).endsWith(".java"));
         fileDialog.setVisible(true);
         String selectedFile = fileDialog.getFile();
         String selectedDir = fileDialog.getDirectory();
@@ -337,7 +338,7 @@ public class PluginManagerDialog extends JDialog {
                     "安装失败", JOptionPane.ERROR_MESSAGE);
             return;
         }
-        String fileName = sourceFile.getName().toLowerCase();
+        String fileName = sourceFile.getName().toLowerCase(Locale.ROOT);
         if (!fileName.endsWith(".jar") && !fileName.endsWith(".java")) {
             JOptionPane.showMessageDialog(this, "仅支持 .java 和 .jar 文件",
                     "安装失败", JOptionPane.ERROR_MESSAGE);
@@ -367,7 +368,7 @@ public class PluginManagerDialog extends JDialog {
                     Files.copy(finalSourceFile.toPath(), target, StandardCopyOption.REPLACE_EXISTING);
                 }
                 // 根据文件类型加载
-                String name = finalSourceFile.getName().toLowerCase();
+                String name = finalSourceFile.getName().toLowerCase(Locale.ROOT);
                 if (name.endsWith(".jar")) {
                     pluginManager.loadJarPlugin(target);
                 } else {

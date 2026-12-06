@@ -147,6 +147,11 @@ public class PluginManagerDialog {
         });
     }
 
+    /** 释放对话框持有的资源(应用退出时调用): 关闭后台 IO 线程 */
+    public void dispose() {
+        ioExecutor.shutdownNow();
+    }
+
     /**
      * 显示插件管理对话框。
      *

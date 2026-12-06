@@ -111,8 +111,27 @@ public class RequestBuilderView implements RequestSelectionListener {
     /** Cookie 预览请求序号: 用于丢弃过期结果, 保证只有最新 URL 的查询回写到 UI */
     private final AtomicLong cookiePreviewSeq = new AtomicLong(0);
 
+    /**
+     * binary 文件世代号: 文件内容读取在后台线程执行, 回写前校验世代号。
+     * 每次选择新文件、清空或加载请求(重置 binary 字段)时递增, 使在途的过期读取作废,
+     * 避免"选择文件 A 后立刻切换请求, A 的读盘结果回写到新请求"的跨请求残留。
+     */
+    private final AtomicLong binaryFileSeq = new AtomicLong(0);
+
+    /**
+     * 配置加载标志: {@link #loadConfigToUI(RequestConfig)} 执行期间置 true。
+     * 加载序列中 bodyTypeCombo / authTypeCombo 的 setValue 会先触发
+     * {@link #pruneDisabledAutoHeaders()}, 而此时凭据与 raw Content-Type 字段尚未填充,
+     * 按半加载状态计算有效自动头会把用户"取消自动头"的条目误清。
+     * 加载期间跳过该清理, 由加载完成后的统一调用重算。
+     */
+    private boolean loadingConfig = false;
+
     /** 响应监听器(由响应展示视图设置) */
     private ResponseListener responseListener;
+
+    /** 历史已记录通知(由 MainView 设置, 发送成功后触发以刷新历史列表) */
+    private Runnable historyUpdatedListener;
 
     /** 状态更新回调(由 MainView 设置) */
     private Consumer<String> statusUpdater;
@@ -210,6 +229,12 @@ public class RequestBuilderView implements RequestSelectionListener {
     private String currentExecutionId;
 
     /**
+     * 发送中标志: 防止快捷键 (Ctrl+Enter) 绕过按钮禁用态并发触发第二个请求。
+     * 并发时旧 Call 会从 activeCalls 失去取消能力, 且两个 future 都会回写 UI。
+     */
+    private volatile boolean sending;
+
+    /**
      * 加载进来的请求所携带的超时配置快照(毫秒)。
      * <p>
      * 本视图没有独立的超时输入控件, 但 {@link #loadConfigToUI(RequestConfig)} 会把
@@ -220,6 +245,11 @@ public class RequestBuilderView implements RequestSelectionListener {
     private Integer loadedConnectTimeoutMs;
     private Integer loadedReadTimeoutMs;
     private Integer loadedCallTimeoutMs;
+    /**
+     * resolve (--resolve DNS 映射) 快照: 本视图无 resolve 控件, 但历史/配置里可能带 resolve。
+     * 保存快照并在 collectConfig 回写, 保证「加载 → 发送/保存」往返不丢失 resolve。
+     */
+    private String loadedResolve;
 
     // ==================== 变量自动补全 ====================
     /** 变量补全弹窗 */
@@ -258,9 +288,19 @@ public class RequestBuilderView implements RequestSelectionListener {
         this.statusUpdater = updater;
     }
 
+    /** 设置历史已记录通知(发送成功后记录历史, 由主界面刷新历史列表) */
+    public void setHistoryUpdatedListener(Runnable listener) {
+        this.historyUpdatedListener = listener;
+    }
+
     /** 返回根布局 */
     public VBox getRoot() {
         return root;
+    }
+
+    /** 释放视图持有的资源(应用退出时调用): 关闭后台 IO 线程 */
+    public void dispose() {
+        cookiePreviewExecutor.shutdownNow();
     }
 
     // ==================== RequestSelectionListener ====================
@@ -515,8 +555,8 @@ public class RequestBuilderView implements RequestSelectionListener {
             cookiePreviewLabel.setText("Cookies: 无");
             return;
         }
-        // 按 "; " 计数: 有 n 个 "; " 分隔符则有 n+1 个 Cookie (旧实现 split 少算 1)
-        int count = cookieValue.split("; ").length + 1;
+        // CookieService 以 "; " 连接 n 个 "name=value", split 段数即为 Cookie 个数
+        int count = cookieValue.split("; ").length;
         String full = "Cookies: " + count + " 个 (" + cookieValue + ")";
         if (full.length() > 80) {
             full = full.substring(0, 77) + "...";
@@ -861,6 +901,8 @@ public class RequestBuilderView implements RequestSelectionListener {
      */
     private void pruneDisabledAutoHeaders() {
         if (defaultHeaderProvider == null) return;
+        // 配置加载期间 UI 处于半填充状态, 此时计算会误清禁用集合; 由加载完成后统一重算
+        if (loadingConfig) return;
         Set<String> current = computeAutoHeaderKeysLower(collectConfig());
         disabledAutoHeaderKeys.removeIf(k -> !current.contains(k));
     }
@@ -1063,10 +1105,16 @@ public class RequestBuilderView implements RequestSelectionListener {
         if (file != null) {
             updateStatus("读取文件: " + file.getName() + " ...");
             final File f = file;
+            // 递增世代号: 使此前在途的过期读取(如切换请求/清空前的选择)作废
+            final long seq = binaryFileSeq.incrementAndGet();
             cookiePreviewExecutor.submit(() -> {
                 try {
                     final String content = readFileAsBase64(f);
                     Platform.runLater(() -> {
+                        // 期间已切换请求/清空/再次选择: 丢弃过期结果, 不回写 binary 字段
+                        if (seq != binaryFileSeq.get()) {
+                            return;
+                        }
                         binaryFileContent = content;
                         binaryFileName = f.getName();
                         binaryFilePath = f.getAbsolutePath();
@@ -1080,6 +1128,80 @@ public class RequestBuilderView implements RequestSelectionListener {
                 }
             });
         }
+    }
+
+    // ==================== 新建请求 ====================
+
+    /**
+     * 清空全部表单字段并恢复默认状态(「新建请求」使用)。
+     * <p>
+     * 覆盖请求栏、四个标签页的数据与文本模式、binary 三字段与世代号、
+     * 自动头禁用集合、加载快照(超时/resolve)与当前请求/集合关联。
+     * 组合框 setValue 会触发 {@link #switchBodyType} / {@link #switchAuthType},
+     * 期间由 {@link #loadingConfig} 抑制 prune, 清空完成后统一重算自动头。
+     */
+    public void clearForm() {
+        loadingConfig = true;
+        try {
+            // 请求栏
+            methodCombo.setValue("GET");
+            urlField.setText("");
+            urlFocusBaseline = "";
+
+            // Params: 清空数据(文本模式下同步清空文本区)
+            paramsData.clear();
+            if (paramsTextMode && paramsTextArea != null) {
+                paramsTextArea.clear();
+            }
+
+            // Headers: 清空数据与自动头禁用集合(文本模式下同步清空文本区)
+            headersData.clear();
+            disabledAutoHeaderKeys.clear();
+            if (headersTextMode && headersTextArea != null) {
+                headersTextArea.clear();
+            }
+
+            // 复选框恢复默认: 包含 Cookies 勾选, 自动重定向与跳过证书校验不勾选
+            includeCookiesCheckBox.setSelected(true);
+            followRedirectsCheckBox.setSelected(false);
+            insecureCheckBox.setSelected(false);
+
+            // Body: 恢复默认类型 none(清空旧 form 行与 binary 字段)
+            formDataData.clear();
+            binaryFilePath = null;
+            binaryFileContent = null;
+            binaryFileName = null;
+            binaryFileSeq.incrementAndGet();
+            bodyTypeCombo.setValue("none");
+            rawBodyArea.clear();
+            rawTypeCombo.setValue("json");
+            rawContentTypeField.clear();
+
+            // Auth: 恢复默认类型 none(凭据控件由 switchAuthType 重建)
+            authTypeCombo.setValue("none");
+
+            // 加载快照与当前关联全部清除
+            loadedConnectTimeoutMs = null;
+            loadedReadTimeoutMs = null;
+            loadedCallTimeoutMs = null;
+            loadedResolve = null;
+            currentRequest = null;
+            currentCollection = null;
+        } finally {
+            loadingConfig = false;
+        }
+        // 恢复文本/表格模式显示(防止残留文本模式把旧数据区显示出来)
+        if (paramsTextMode && paramsTextArea != null) {
+            showTable(paramsTable, paramsTextArea);
+            paramsTextMode = false;
+        }
+        if (headersTextMode && headersTextArea != null) {
+            showTable(headersTable, headersTextArea);
+            headersTextMode = false;
+        }
+        pruneDisabledAutoHeaders();
+        updateAutoHeaders();
+        updateCookiePreview("");
     }
 
     // ==================== Auth 标签页 ====================
@@ -1318,111 +1440,136 @@ public class RequestBuilderView implements RequestSelectionListener {
 
     /** 将合并后的 RequestConfig 加载到 UI */
     private void loadConfigToUI(RequestConfig config) {
-        // 保存超时快照: 本视图无超时控件, 但 collectConfig 重建 config 时若不回写会丢弃它
-        loadedConnectTimeoutMs = config.getConnectTimeoutMs();
-        loadedReadTimeoutMs = config.getReadTimeoutMs();
-        loadedCallTimeoutMs = config.getCallTimeoutMs();
-
-        methodCombo.setValue(config.getMethod());
-        urlField.setText(config.getUrl());
-        // 恢复"自动重定向"复选框(与 curl 默认一致, 未显式设置时不勾选)
-        followRedirectsCheckBox.setSelected(config.isFollowRedirects());
-        // 恢复"跳过证书校验"复选框
-        if (insecureCheckBox != null) {
-            insecureCheckBox.setSelected(config.isInsecure());
-        }
-
-        // Params(加载时禁止反向同步,避免覆盖 URL)
-        syncingUrlParams = true;
+        // 加载期间抑制 pruneDisabledAutoHeaders (加载序列中组合框 setValue 触发的
+        // 切换早于凭据/Content-Type 填充, 此时清理会误删用户"取消自动头"的条目),
+        // 全部填充完成后在末尾统一重算
+        loadingConfig = true;
         try {
-            paramsData.clear();
-            for (QueryParam p : config.getParams()) {
-                paramsData.add(new KeyValueRow(p.getKey(), p.getValue(), p.isEnabled(), p.getDescription()));
+            // 保存超时快照: 本视图无超时控件, 但 collectConfig 重建 config 时若不回写会丢弃它
+            loadedConnectTimeoutMs = config.getConnectTimeoutMs();
+            loadedReadTimeoutMs = config.getReadTimeoutMs();
+            loadedCallTimeoutMs = config.getCallTimeoutMs();
+            // 保存 resolve 快照 (同上, 防止往返丢失)
+            loadedResolve = config.getResolve();
+
+            methodCombo.setValue(config.getMethod());
+            urlField.setText(config.getUrl());
+            // 恢复"自动重定向"复选框(与 curl 默认一致, 未显式设置时不勾选)
+            followRedirectsCheckBox.setSelected(config.isFollowRedirects());
+            // 恢复"跳过证书校验"复选框
+            if (insecureCheckBox != null) {
+                insecureCheckBox.setSelected(config.isInsecure());
+            }
+            // 恢复"包含 Cookies"复选框 (防止往返后界面与实际配置不符)
+            if (includeCookiesCheckBox != null) {
+                includeCookiesCheckBox.setSelected(config.isIncludeCookies());
+            }
+
+            // Params(加载时禁止反向同步,避免覆盖 URL)
+            syncingUrlParams = true;
+            try {
+                paramsData.clear();
+                for (QueryParam p : config.getParams()) {
+                    paramsData.add(new KeyValueRow(p.getKey(), p.getValue(), p.isEnabled(), p.getDescription()));
+                }
+            } finally {
+                syncingUrlParams = false;
+            }
+            // 文本模式下同步到文本区
+            syncParamsDataToTextArea();
+
+            // Headers(只加载用户头;disabled 且 key 命中自动头的行还原为 autoHeadersBox 取消勾选状态)
+            headersData.clear();
+            disabledAutoHeaderKeys.clear();
+            Set<String> savedAutoKeys = computeAutoHeaderKeysLower(config);
+            for (Header h : config.getHeaders()) {
+                String key = h.getKey();
+                if (key == null || key.isBlank()) {
+                    continue; // 跳过空 key 行
+                }
+                String lowerKey = key.trim().toLowerCase();
+                if (!h.isEnabled() && savedAutoKeys.contains(lowerKey)) {
+                    // 该 disabled 行代表"取消自动头",还原到 disabledAutoHeaderKeys,不放入用户头表格
+                    disabledAutoHeaderKeys.add(lowerKey);
+                } else {
+                    headersData.add(new KeyValueRow(key, h.getValue(), h.isEnabled(), h.getDescription()));
+                }
+            }
+            // 文本模式下同步到文本区
+            syncHeadersDataToTextArea();
+
+            // Body
+            RequestBody body = config.getBody();
+            if (body != null) {
+                // binary 字段属于当前加载的请求: 非 binary 类型必须置空,
+                // 否则上一个请求的 binary 文件残留并随本请求发出;
+                // 两个分支均递增世代号, 使在途的旧文件选择读取作废
+                if ("binary".equals(body.getType())) {
+                    binaryFilePath = body.getFilePath();
+                    binaryFileContent = body.getFileContent();
+                    binaryFileName = body.getFileName();
+                } else {
+                    binaryFilePath = null;
+                    binaryFileContent = null;
+                    binaryFileName = null;
+                }
+                binaryFileSeq.incrementAndGet();
+                // 先加载 binary 文件信息,以便 switchBodyType 显示正确的文件名
+                bodyTypeCombo.setValue(body.getType());
+                // 先清空旧的 form 行, 再按类型填充: form-data / urlencoded 共用同一张
+                // formDataTable, 若不在非 form 分支也清空, 上一个请求的 form 行会在切换到
+                // raw/binary/none 后残留并随请求发出 (stale form rows leak)
+                formDataData.clear();
+                switchBodyType(body.getType());
+                if ("raw".equals(body.getType())) {
+                    rawTypeCombo.setValue(body.getRawType() != null ? body.getRawType() : "text");
+                    rawBodyArea.setText(body.getContent() != null ? body.getContent() : "");
+                    rawContentTypeField.setText(body.getRawContentType() != null ? body.getRawContentType() : "");
+                } else if ("form-data".equals(body.getType()) || "x-www-form-urlencoded".equals(body.getType())) {
+                    for (FormItem item : body.getFormItems()) {
+                        FormDataRow row = new FormDataRow(
+                                item.getKey(),
+                                "file".equals(item.getType()) ? "file" : "text",
+                                "", item.isEnabled());
+                        if ("file".equals(item.getType())) {
+                            row.setFileContent(item.getFileContent() != null ? item.getFileContent() : "");
+                            row.setFileName(item.getFileName() != null ? item.getFileName() : "");
+                            row.setMimeType(item.getMimeType() != null ? item.getMimeType() : "");
+                        } else {
+                            row.setValue(item.getValue() != null ? item.getValue() : "");
+                        }
+                        formDataData.add(row);
+                    }
+                }
+            }
+
+            // Auth
+            AuthConfig auth = config.getAuth();
+            if (auth != null) {
+                authTypeCombo.setValue(auth.getType());
+                switchAuthType(auth.getType());
+                switch (auth.getType()) {
+                    case "basic" -> {
+                        if (basicUsername != null) basicUsername.setText(auth.getUsername() != null ? auth.getUsername() : "");
+                        if (basicPassword != null) basicPassword.setText(auth.getPassword() != null ? auth.getPassword() : "");
+                    }
+                    case "bearer" -> {
+                        if (bearerToken != null) bearerToken.setText(auth.getToken() != null ? auth.getToken() : "");
+                    }
+                    case "apikey" -> {
+                        if (apiKeyField != null) apiKeyField.setText(auth.getKey() != null ? auth.getKey() : "");
+                        if (apiKeyValue != null) apiKeyValue.setText(auth.getValue() != null ? auth.getValue() : "");
+                        if (apiKeyAddTo != null) apiKeyAddTo.setValue(auth.getAddTo() != null ? auth.getAddTo() : "header");
+                    }
+                }
             }
         } finally {
-            syncingUrlParams = false;
-        }
-        // 文本模式下同步到文本区
-        syncParamsDataToTextArea();
-
-        // Headers(只加载用户头;disabled 且 key 命中自动头的行还原为 autoHeadersBox 取消勾选状态)
-        headersData.clear();
-        disabledAutoHeaderKeys.clear();
-        Set<String> savedAutoKeys = computeAutoHeaderKeysLower(config);
-        for (Header h : config.getHeaders()) {
-            String key = h.getKey();
-            if (key == null || key.isBlank()) {
-                continue; // 跳过空 key 行
-            }
-            String lowerKey = key.trim().toLowerCase();
-            if (!h.isEnabled() && savedAutoKeys.contains(lowerKey)) {
-                // 该 disabled 行代表"取消自动头",还原到 disabledAutoHeaderKeys,不放入用户头表格
-                disabledAutoHeaderKeys.add(lowerKey);
-            } else {
-                headersData.add(new KeyValueRow(key, h.getValue(), h.isEnabled(), h.getDescription()));
-            }
-        }
-        // 文本模式下同步到文本区
-        syncHeadersDataToTextArea();
-
-        // Body
-        RequestBody body = config.getBody();
-        if (body != null) {
-            bodyTypeCombo.setValue(body.getType());
-            // 先加载 binary 文件信息,以便 switchBodyType 显示正确的文件名
-            if ("binary".equals(body.getType())) {
-                binaryFilePath = body.getFilePath();
-                binaryFileContent = body.getFileContent();
-                binaryFileName = body.getFileName();
-            }
-            // 先清空旧的 form 行, 再按类型填充: form-data / urlencoded 共用同一张
-            // formDataTable, 若不在非 form 分支也清空, 上一个请求的 form 行会在切换到
-            // raw/binary/none 后残留并随请求发出 (stale form rows leak)
-            formDataData.clear();
-            switchBodyType(body.getType());
-            if ("raw".equals(body.getType())) {
-                rawTypeCombo.setValue(body.getRawType() != null ? body.getRawType() : "text");
-                rawBodyArea.setText(body.getContent() != null ? body.getContent() : "");
-                rawContentTypeField.setText(body.getRawContentType() != null ? body.getRawContentType() : "");
-            } else if ("form-data".equals(body.getType()) || "x-www-form-urlencoded".equals(body.getType())) {
-                for (FormItem item : body.getFormItems()) {
-                    FormDataRow row = new FormDataRow(
-                            item.getKey(),
-                            "file".equals(item.getType()) ? "file" : "text",
-                            "", item.isEnabled());
-                    if ("file".equals(item.getType())) {
-                        row.setFileContent(item.getFileContent() != null ? item.getFileContent() : "");
-                        row.setFileName(item.getFileName() != null ? item.getFileName() : "");
-                        row.setMimeType(item.getMimeType() != null ? item.getMimeType() : "");
-                    } else {
-                        row.setValue(item.getValue() != null ? item.getValue() : "");
-                    }
-                    formDataData.add(row);
-                }
-            }
+            loadingConfig = false;
         }
 
-        // Auth
-        AuthConfig auth = config.getAuth();
-        if (auth != null) {
-            authTypeCombo.setValue(auth.getType());
-            switchAuthType(auth.getType());
-            switch (auth.getType()) {
-                case "basic" -> {
-                    if (basicUsername != null) basicUsername.setText(auth.getUsername() != null ? auth.getUsername() : "");
-                    if (basicPassword != null) basicPassword.setText(auth.getPassword() != null ? auth.getPassword() : "");
-                }
-                case "bearer" -> {
-                    if (bearerToken != null) bearerToken.setText(auth.getToken() != null ? auth.getToken() : "");
-                }
-                case "apikey" -> {
-                    if (apiKeyField != null) apiKeyField.setText(auth.getKey() != null ? auth.getKey() : "");
-                    if (apiKeyValue != null) apiKeyValue.setText(auth.getValue() != null ? auth.getValue() : "");
-                    if (apiKeyAddTo != null) apiKeyAddTo.setValue(auth.getAddTo() != null ? auth.getAddTo() : "header");
-                }
-            }
-        }
-
+        // 加载完成后统一重算: 序列中的 prune 被 loadingConfig 抑制,
+        // 此时凭据与 Content-Type 已全部填充, 按完整配置计算才准确
+        pruneDisabledAutoHeaders();
         updateAutoHeaders();
         updateStatus("已加载请求: " + (currentRequest != null ? currentRequest.getName() : ""));
         // 加载请求后刷新 Cookie 预览 (覆盖切换集合但 URL 未变的情况: Cookie 上下文已变)
@@ -1538,6 +1685,9 @@ public class RequestBuilderView implements RequestSelectionListener {
         config.setReadTimeoutMs(loadedReadTimeoutMs);
         config.setCallTimeoutMs(loadedCallTimeoutMs);
 
+        // 回写加载进来的 resolve 快照 (本视图无 resolve 控件)
+        config.setResolve(loadedResolve);
+
         return config;
     }
 
@@ -1574,6 +1724,13 @@ public class RequestBuilderView implements RequestSelectionListener {
 
     /** 发送请求 */
     private void sendRequest() {
+        // 重入防护: 快捷键路径 (Ctrl+Enter → triggerSend) 绕过按钮禁用态,
+        // 发送中再次触发会覆盖 currentExecutionId 并导致两个 future 回写 UI
+        if (sending) {
+            updateStatus("请求发送中, 请稍候");
+            return;
+        }
+
         String url = urlField.getText();
         if (url == null || url.isBlank()) {
             updateStatus("错误: URL 不能为空");
@@ -1592,6 +1749,7 @@ public class RequestBuilderView implements RequestSelectionListener {
 
         // 生成 executionId
         currentExecutionId = UUID.randomUUID().toString();
+        sending = true;
 
         // UI 状态切换
         sendButton.setDisable(true);
@@ -1601,9 +1759,14 @@ public class RequestBuilderView implements RequestSelectionListener {
         // 异步执行
         httpEngine.executeAsync(config, currentExecutionId)
                 .thenAccept(response -> {
+                    sending = false;
                     // 记录历史
                     try {
                         historyService.record(config, response);
+                        // 通知主界面刷新历史列表 (record 可能为空操作, 但通知统一在成功路径发出)
+                        if (historyUpdatedListener != null) {
+                            Platform.runLater(historyUpdatedListener);
+                        }
                     } catch (Exception e) {
                         log.warn("记录历史失败", e);
                     }
@@ -1626,6 +1789,7 @@ public class RequestBuilderView implements RequestSelectionListener {
                     });
                 })
                 .exceptionally(throwable -> {
+                    sending = false;
                     Platform.runLater(() -> {
                         sendButton.setDisable(false);
                         cancelButton.setDisable(true);
@@ -1666,10 +1830,68 @@ public class RequestBuilderView implements RequestSelectionListener {
             updateStatus("保存失败: 当前为临时请求");
             return;
         }
+        // 保存前强制以参数表重建 URL query (表为唯一权威源),
+        // 避免「表里改了值但 URL 仍是旧 query」的不一致被持久化
+        forceSyncParamsToUrl();
         RequestConfig config = collectConfig();
         applyConfigToNode(config, currentRequest);
         collectionService.saveCollection(currentCollection);
         updateStatus("已保存请求: " + currentRequest.getName());
+    }
+
+    /**
+     * 强制以参数表重建 URL query — 不受 {@code urlField.isFocused()} 焦点守卫影响。
+     * 供保存路径使用: 保存是明确的持久化时机, 此时 URL 与表必须一致,
+     * 即使 URL 框仍持有焦点 (用户改完表直接点保存) 也应写回。
+     */
+    private void forceSyncParamsToUrl() {
+        if (syncingUrlParams) return;
+        String url = urlField.getText();
+        String baseUrl;
+        String fragment = "";
+        if (url == null) {
+            url = "";
+            baseUrl = "";
+        } else {
+            int qIdx = url.indexOf('?');
+            int hashIdx = url.indexOf('#');
+            int cut = qIdx;
+            if (hashIdx >= 0 && (qIdx < 0 || hashIdx < qIdx)) {
+                cut = hashIdx;
+            }
+            if (cut >= 0) {
+                baseUrl = url.substring(0, cut);
+                if (hashIdx >= 0) {
+                    fragment = url.substring(hashIdx);
+                }
+            } else {
+                baseUrl = url;
+            }
+        }
+
+        StringBuilder sb = new StringBuilder(baseUrl);
+        List<KeyValueRow> enabled = paramsData.stream()
+                .filter(r -> r.isEnabled() && r.getKey() != null && !r.getKey().isEmpty())
+                .toList();
+        if (!enabled.isEmpty()) {
+            sb.append("?");
+            for (int i = 0; i < enabled.size(); i++) {
+                if (i > 0) sb.append("&");
+                sb.append(URLEncoder.encode(enabled.get(i).getKey(), StandardCharsets.UTF_8));
+                sb.append("=");
+                String val = enabled.get(i).getValue();
+                sb.append(URLEncoder.encode(val == null ? "" : val, StandardCharsets.UTF_8));
+            }
+        }
+        if (!fragment.isEmpty()) {
+            sb.append(fragment);
+        }
+        syncingUrlParams = true;
+        try {
+            urlField.setText(sb.toString());
+        } finally {
+            syncingUrlParams = false;
+        }
     }
 
     /** 将 UI 收集的 RequestConfig 写回 RequestNode(深拷贝各字段,避免与 UI 共享引用) */

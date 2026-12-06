@@ -10,7 +10,9 @@ import com.jcurl.model.KeyValue;
 import com.jcurl.model.RequestNode;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Postman Collection v2.1 导入器。
@@ -165,21 +167,36 @@ public class PostmanImporter {
                 }
             } else if ("formdata".equals(mode)) {
                 request.setBodyType("form-data");
-                // 类似 urlencoded
-                List<KeyValue> kvs = new ArrayList<>();
+                // bodyContent 为 JSON 数组, 每项携带 type 字段 (text/file),
+                // 与引擎 buildMultipartBody 的契约一致:
+                // type=file 时 value 填 Postman 的 src (文件路径), 引擎按路径读取文件
+                List<Map<String, String>> parts = new ArrayList<>();
                 JsonNode dataArray = bodyNode.path("formdata");
                 if (dataArray.isArray()) {
                     for (JsonNode d : dataArray) {
-                        kvs.add(new KeyValue(
-                            d.path("key").asText(""),
-                            d.path("value").asText(""),
-                            parseDescription(d.path("description")),
-                            !d.path("disabled").asBoolean(false)
-                        ));
+                        String type = d.path("type").asText("text");
+                        String value;
+                        if ("file".equalsIgnoreCase(type)) {
+                            // Postman v2.1 文件项: src 为文件路径 (可能带 srccontent 内嵌内容)
+                            value = d.path("src").asText("");
+                            type = "file";
+                        } else {
+                            value = d.path("value").asText("");
+                        }
+                        Map<String, String> part = new LinkedHashMap<>();
+                        part.put("key", d.path("key").asText(""));
+                        part.put("value", value);
+                        part.put("type", type);
+                        part.put("enabled", String.valueOf(!d.path("disabled").asBoolean(false)));
+                        String desc = parseDescription(d.path("description"));
+                        if (!desc.isEmpty()) {
+                            part.put("description", desc);
+                        }
+                        parts.add(part);
                     }
                 }
                 try {
-                    request.setBodyContent(new ObjectMapper().writeValueAsString(kvs));
+                    request.setBodyContent(new ObjectMapper().writeValueAsString(parts));
                 } catch (Exception e) {
                     request.setBodyContent("[]");
                 }

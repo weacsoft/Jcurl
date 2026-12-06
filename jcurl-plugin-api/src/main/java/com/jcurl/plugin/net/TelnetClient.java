@@ -27,6 +27,8 @@ public final class TelnetClient {
         private final Charset charset;
         private InputStream in;
         private OutputStream out;
+        /** 远端关闭(EOF)标志: 对端 FIN 后 isConnected() 仍为 true, 需显式记录 */
+        private volatile boolean remoteClosed;
 
         Session(Socket socket, String host, int port, Charset charset) {
             this.socket = socket;
@@ -70,6 +72,12 @@ public final class TelnetClient {
             o.flush();
         }
 
+        /** 标记远端已关闭(EOF), 使 {@link #isOpen()} 返回 false */
+        public void markRemoteClosed() {
+            remoteClosed = true;
+            close();
+        }
+
         /** 关闭会话 */
         public void close() {
             try {
@@ -79,7 +87,7 @@ public final class TelnetClient {
         }
 
         public boolean isOpen() {
-            return socket != null && socket.isConnected() && !socket.isClosed();
+            return socket != null && socket.isConnected() && !socket.isClosed() && !remoteClosed;
         }
     }
 
@@ -137,9 +145,18 @@ public final class TelnetClient {
         StringBuilder lineBuf = new StringBuilder();
         outer:
         while (session.isOpen()) {
-            int n = fromUser.read(buf);
+            int n;
+            try {
+                n = fromUser.read(buf);
+            } catch (IOException e) {
+                // 远端已关闭或连接中断: 标记会话关闭, 退出循环
+                session.markRemoteClosed();
+                break;
+            }
             if (n < 0) {
-                break; // 输入流结束
+                // 输入流结束(EOF): 会话不再可用
+                session.markRemoteClosed();
+                break;
             }
             if (n == 0) {
                 continue;
@@ -196,6 +213,8 @@ public final class TelnetClient {
         } catch (SocketTimeoutException e) {
             // 本次回显窗口结束,继续等待下一行输入
         }
+        // 注: read() 返回 -1(远端关闭)时循环自然退出, 由 interactiveLoop 的外层
+        // session.isOpen() 检查与 markRemoteClosed 协作终止会话
     }
 
     private static void closeQuietly(Socket socket) {

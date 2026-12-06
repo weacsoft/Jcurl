@@ -79,7 +79,14 @@ public class ResponseData {
     public String getBinaryBase64() { return binaryBase64; }
     public void setBinaryBase64(String binaryBase64) { this.binaryBase64 = binaryBase64; }
 
+    /**
+     * 判断请求是否成功完成。
+     * <p>
+     * 语义: 无传输错误、未取消、且状态码在 2xx-3xx 范围(即 HTTP 成功或重定向)。
+     * 4xx/5xx 视为失败(与 Swing 端及 DemoPlugin 的口径一致)。
+     * 状态码为 0(尚未收到响应)也视为失败。
+     */
     public boolean isSuccess() {
-        return error == null && !cancelled && statusCode > 0;
+        return error == null && !cancelled && statusCode >= 200 && statusCode < 400;
     }
 }

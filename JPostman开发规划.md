@@ -29,7 +29,7 @@ Jcurl 为 C/S 桌面架构,不启动 Web 服务器,不通过浏览器访问。�
 |------|------|------|----------|
 | 开发 JDK | JDK | 11 | `var` 类型推断等现代语法,`--release 8` 编译确保兼容 JRE 8 |
 | 编译目标 | Java bytecode | 8 | 兼容 Windows 7 上的 JRE 8 |
-| 运行 JRE | JRE | 8+ | JRE 8 是 Win7 上官方支持最可靠的 Java 运行环境 |
+| 运行 JRE | JRE | 8+ | JRE 8 是 Win7 上官方支持且兼容性验证最充分的运行环境 |
 | GUI 框架 | Swing | JDK 内置 | 所有 JDK 版本内置,无版本绑定,FlatLaf 提供现代外观 |
 | 外观主题 | FlatLaf | 3.8 | 现代扁平外观,支持浅色/深色主题,替代 Swing 默认 Metal 主题 |
 | 布局管理 | MigLayout | 11.5.2 | 声明式布局管理器,比 GridBagLayout 更简洁 |
@@ -43,7 +43,7 @@ Jcurl 为 C/S 桌面架构,不启动 Web 服务器,不通过浏览器访问。�
 
 ### 架构选型说明
 
-**为什么 Swing 模块采用 Swing 而非 JavaFX**: JavaFX 版本与 JDK 版本绑定(JavaFX 8 仅在 JDK 8 内置,JavaFX 11+ 的 class 文件要求 JRE 11+),无法同时满足"开发用高版本 JDK"与"运行兼容低版本 JRE"。Swing 内置于所有 JDK 版本,不存在该问题。详见 [ADR-0001](docs/adr/0001-win7兼容性技术栈降级.md)。
+**为什么 Swing 模块采用 Swing 而非 JavaFX**: JavaFX 版本与 JDK 版本绑定(JavaFX 8 仅在 JDK 8 内置,JavaFX 11+ 的 class 文件要求 JRE 11+),无法同时满足"开发用高版本 JDK"与"运行兼容低版本 JRE"。Swing 内置于所有 JDK 版本。详见 [ADR-0001](docs/adr/0001-win7兼容性技术栈降级.md)。
 
 **为什么 Swing 模块采用 Spring Boot 2.7 而非 3.x**: jaravel-vendor 的 plugin-jar-core 与 plugin-java-core 的核心技术(URLClassLoader、ClassLoader 隔离、JavaCompiler API)在 JDK 8+ 完全可用,不使用 JDK 17 新特性。Spring Boot 2.7 支持 JDK 8/11,且使用 `javax.*` 命名空间;Spring Boot 3 强制要求 JDK 17,无法用于 Windows 7。
 
@@ -1239,7 +1239,7 @@ public class RequestBuilderPanel extends JPanel {
 | 组件 | Win7 兼容性 | 注意事项 |
 |------|------------|---------|
 | JRE 8 | 官方支持 | Oracle JDK 8 最后一个支持 Win7 的 LTS |
-| Swing | 完全兼容 | JDK 1.2+ 内置,无 OS 版本依赖 |
+| Swing | 兼容 | JDK 1.2+ 内置,无 OS 版本依赖 |
 | FlatLaf 3.x | 兼容 JRE 8 | 需测试确认,FlatLaf 官方支持 Java 8+ |
 | SpringBoot 2.7 | 兼容 JRE 8 | SB 2.7 支持 JDK 8/11/17 |
 | SQLite JDBC | 无 OS 限制 | 纯 Java + native lib,Win7 可用 |

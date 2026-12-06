@@ -87,6 +87,11 @@ public class HistoryView {
         this.selectionCallback = callback;
     }
 
+    /** 释放视图持有的资源(应用退出时调用): 关闭后台 IO 线程 */
+    public void dispose() {
+        ioExecutor.shutdownNow();
+    }
+
     // ==================== UI 构建 ====================
 
     private void buildView() {
@@ -160,12 +165,17 @@ public class HistoryView {
         delete.setOnAction(e -> {
             HistoryRecord selected = historyList.getSelectionModel().getSelectedItem();
             if (selected != null && selected.getId() != null) {
-                try {
-                    historyService.deleteHistory(selected.getId());
-                    refresh();
-                } catch (Exception ex) {
-                    log.error("删除历史记录失败: id={}", selected.getId(), ex);
-                }
+                // 删除(磁盘写)放后台, 完成后回 FX 线程刷新列表
+                final String id = selected.getId();
+                ioExecutor.execute(() -> {
+                    try {
+                        historyService.deleteHistory(id);
+                    } catch (Exception ex) {
+                        log.error("删除历史记录失败: id={}", id, ex);
+                        return;
+                    }
+                    Platform.runLater(this::refresh);
+                });
             }
         });
 
@@ -212,7 +222,17 @@ public class HistoryView {
 
     /** 确认清空所有历史记录 */
     private void confirmClearHistory() {
-        if (historyData.isEmpty()) {
+        // 用历史记录服务的真实总数判断是否有内容可清空:
+        // 当前显示的是过滤后的列表, 列表为空不代表存储为空(搜索词过滤所致),
+        // 直接用列表判断会让存储中仍有记录时无法清空
+        int totalCount;
+        try {
+            totalCount = historyService.getHistoryCount();
+        } catch (Exception e) {
+            log.error("读取历史记录总数失败", e);
+            return;
+        }
+        if (totalCount == 0) {
             return;
         }
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);

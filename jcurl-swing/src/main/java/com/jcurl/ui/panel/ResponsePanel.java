@@ -32,6 +32,7 @@ import java.awt.Image;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import javax.imageio.ImageIO;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -555,7 +556,7 @@ public class ResponsePanel extends JPanel {
         }
         String baseTag = "<base href=\"" + base + "\">";
         // 注入到 <head> 之后; 无 head 则注入到 <html> 之后; 都无则前置
-        String lower = html.toLowerCase();
+        String lower = html.toLowerCase(Locale.ROOT);
         int headIdx = lower.indexOf("<head");
         if (headIdx >= 0) {
             int closeIdx = lower.indexOf('>', headIdx);
@@ -605,10 +606,11 @@ public class ResponsePanel extends JPanel {
             }
             // 方式 2: Windows 命令行兜底 (适用于 Windows Server 无桌面环境)
             if (!opened) {
-                String osName = System.getProperty("os.name", "").toLowerCase();
+                String osName = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
                 if (osName.contains("win")) {
-                    Runtime.getRuntime().exec(
-                            new String[]{"cmd", "/c", "start", "", tempFile.getAbsolutePath()});
+                    // start 命令按空白拆分参数, 路径含空格时必须整体加引号, 否则无法打开
+                    Runtime.getRuntime().exec(new String[]{"cmd", "/c", "start", "",
+                            "\"" + tempFile.getAbsolutePath() + "\""});
                     opened = true;
                 }
             }
@@ -672,7 +674,7 @@ public class ResponsePanel extends JPanel {
      */
     private boolean isImageContentType() {
         String contentType = getContentTypeHeader();
-        return contentType != null && contentType.toLowerCase().startsWith("image/");
+        return contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("image/");
     }
 
     /**
@@ -684,7 +686,7 @@ public class ResponsePanel extends JPanel {
     private String detectBodyFormat(String body) {
         String contentType = getContentTypeHeader();
         if (contentType != null && !contentType.isEmpty()) {
-            String ct = contentType.toLowerCase();
+            String ct = contentType.toLowerCase(Locale.ROOT);
             if (ct.contains("application/json")) {
                 return FMT_JSON;
             }
@@ -702,7 +704,7 @@ public class ResponsePanel extends JPanel {
                 return FMT_JSON;
             }
             if (trimmed.startsWith("<")) {
-                String lower = trimmed.toLowerCase();
+                String lower = trimmed.toLowerCase(Locale.ROOT);
                 if (lower.startsWith("<!doctype html") || lower.startsWith("<html")) {
                     return FMT_HTML;
                 }
@@ -863,7 +865,10 @@ public class ResponsePanel extends JPanel {
 
     /**
      * 尝试将文本解析为 XML 并美化输出 (缩进 2 空格)。解析失败时返回原始文本。
-     * 禁用外部实体解析以防范 XXE。
+     * <p>
+     * 安全设置：禁用 DOCTYPE 声明（响应美化不需要 DTD），从而阻断外部实体与
+     * 内部实体（如 billion-lauges 递归引用）两条攻击路径；解析深度不受限时
+     * 深嵌套文档可能触发 StackOverflowError，与 JSON 路径相同需单独捕获。
      *
      * @param text 待美化的文本
      * @return 美化后的 XML 字符串, 或原始文本
@@ -875,7 +880,7 @@ public class ResponsePanel extends JPanel {
         try {
             DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
             try {
-                dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", false);
+                dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
                 dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
                 dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
             } catch (Exception ignored) {
@@ -894,8 +899,10 @@ public class ResponsePanel extends JPanel {
             StringWriter writer = new StringWriter();
             transformer.transform(new DOMSource(doc), new StreamResult(writer));
             return writer.toString();
-        } catch (Exception e) {
-            log.debug("响应体非 XML, 保留原文: {}", e.getMessage());
+        } catch (Exception | StackOverflowError e) {
+            // 非 XML 内容, 或嵌套层级过深导致 StackOverflowError (属 Error 而非 Exception,
+            // 必须单独捕获, 否则未捕获的 Error 会终止 EDT 线程, 整个 GUI 卡死) — 均保留原文
+            log.debug("响应体无法美化 ({}), 保留原文", e.getClass().getSimpleName());
         }
         return text;
     }

@@ -44,6 +44,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -87,7 +88,7 @@ public class HttpEngineService {
     /** 默认请求头提供者 (核心层, 无状态), 负责自动默认头与用户头的合并。 */
     private final DefaultHeaderProvider defaultHeaderProvider = new DefaultHeaderProvider();
 
-    /** 当前正在执行的请求 Call, 用于支持请求取消。volatile 保证多线程可见性。 */
+    /** 取消功能登记进行中的 Call (volatile 保证多线程可见性); 并发调用不互相覆盖, 仅登记最近一个。 */
     private volatile Call currentCall;
 
     public HttpEngineService(ObjectMapper objectMapper, HistoryService historyService,
@@ -103,12 +104,15 @@ public class HttpEngineService {
     /**
      * 取消当前正在执行的请求。
      * <p>
-     * 若没有正在执行的请求则不做任何操作。取消后 {@link #execute(RequestConfig)} 会收到
-     * IOException ("Canceled") 并将 statusCode 置为 0。
+     * 取消对象是 {@link #execute(RequestConfig)} 登记的最近一个调用
+     * (登记策略为「仅当前无登记 Call 时才登记」, 并发调用不互相覆盖,
+     * 见 execute 内登记处注释)。若没有正在执行的请求则不做任何操作。
+     * 取消后 {@link #execute(RequestConfig)} 会收到 IOException ("Canceled") 并将 statusCode 置为 0。
      */
     public void cancelCurrentRequest() {
-        if (currentCall != null) {
-            currentCall.cancel();
+        Call call = currentCall;
+        if (call != null) {
+            call.cancel();
         }
     }
 
@@ -227,7 +231,7 @@ public class HttpEngineService {
         if (method == null || method.trim().isEmpty()) {
             method = "GET";
         } else {
-            method = method.trim().toUpperCase();
+            method = method.trim().toUpperCase(Locale.ROOT);
         }
 
         // URL 为空检查
@@ -307,8 +311,14 @@ public class HttpEngineService {
 
         // 执行请求
         long start = System.currentTimeMillis();
-        currentCall = perCallClient.newCall(request);
-        try (Response okResponse = currentCall.execute()) {
+        Call myCall = perCallClient.newCall(request);
+        // 取消功能只登记本引擎手动发起的调用: 并发调用 (如负载测试多 VU) 不互相
+        // 覆盖 currentCall, cancelCurrentRequest 始终作用于最近登记的那个调用;
+        // finally 中仅清理自己登记的 Call, 不误清其他调用登记的 Call。
+        if (currentCall == null) {
+            currentCall = myCall;
+        }
+        try (Response okResponse = myCall.execute()) {
             response.setResponseTime(System.currentTimeMillis() - start);
             response.setStatusCode(okResponse.code());
             response.setStatusText(okResponse.message());
@@ -319,7 +329,9 @@ public class HttpEngineService {
             response.setTtfb(timing.ttfb);
 
             // 收集响应头
-            // Set-Cookie 可能出现多次, 合并以 "\n" 分隔, 便于 CookieService 解析多个 cookie
+            // 同名多值头合并, 避免后值覆盖前值丢失:
+            // - Set-Cookie 以 "\n" 分隔 (CookieService 按行解析多个 cookie);
+            // - 其余头按 RFC 7230 以 ", " 分隔 (适用于 Link/WWW-Authenticate/Vary 等)。
             Map<String, String> headerMap = new HashMap<>();
             Headers headers = okResponse.headers();
             for (int i = 0; i < headers.size(); i++) {
@@ -329,7 +341,8 @@ public class HttpEngineService {
                     String existing = headerMap.get("Set-Cookie");
                     headerMap.put("Set-Cookie", existing == null ? value : existing + "\n" + value);
                 } else {
-                    headerMap.put(name, value);
+                    String existing = headerMap.get(name);
+                    headerMap.put(name, existing == null ? value : existing + ", " + value);
                 }
             }
             response.setResponseHeaders(headerMap);
@@ -355,7 +368,10 @@ public class HttpEngineService {
             response.setTtfb(timing.ttfb);
             log.warn("HTTP 请求失败: {}", e.getMessage());
         } finally {
-            currentCall = null;
+            // 仅清理自己登记的 Call, 不误清其他并发调用登记的 Call
+            if (currentCall == myCall) {
+                currentCall = null;
+            }
         }
 
         // 自动存储响应中的 Set-Cookie
@@ -405,6 +421,10 @@ public class HttpEngineService {
         HttpUrl httpUrl = HttpUrl.parse(url);
         if (httpUrl == null) {
             throw new IllegalArgumentException("无效的 URL: " + url);
+        }
+        // fragment 是客户端片段, 按 RFC 3986 与 curl 行为不随请求发送
+        if (httpUrl.fragment() != null) {
+            httpUrl = httpUrl.newBuilder().fragment(null).build();
         }
         HttpUrl.Builder urlBuilder = httpUrl.newBuilder();
 
@@ -467,13 +487,13 @@ public class HttpEngineService {
             }
             requestBuilder.addHeader(header.getKey(),
                     header.getValue() != null ? header.getValue() : "");
-            existingHeaderKeys.add(header.getKey().trim().toLowerCase());
+            existingHeaderKeys.add(header.getKey().trim().toLowerCase(Locale.ROOT));
         }
 
         // 4. 认证处理 - header 方式 (basic / bearer / apikey in=header)
         // 若用户已手动设置同名头 (Authorization 或 apikey 名称), 则跳过自动认证, 避免重复。
         if (auth != null && !auth.isEmpty()) {
-            String type = auth.getType().toLowerCase();
+            String type = auth.getType().toLowerCase(Locale.ROOT);
             if ("basic".equals(type)) {
                 if (!existingHeaderKeys.contains("authorization")) {
                     String username = auth.getBasicUsername() != null ? auth.getBasicUsername() : "";
@@ -489,7 +509,7 @@ public class HttpEngineService {
                 String in = auth.getApiKeyIn();
                 if (in == null || "header".equalsIgnoreCase(in)) {
                     if (auth.getApiKeyName() != null
-                            && !existingHeaderKeys.contains(auth.getApiKeyName().trim().toLowerCase())) {
+                            && !existingHeaderKeys.contains(auth.getApiKeyName().trim().toLowerCase(Locale.ROOT))) {
                         requestBuilder.addHeader(auth.getApiKeyName(),
                                 auth.getApiKeyValue() != null ? auth.getApiKeyValue() : "");
                     }
@@ -544,7 +564,7 @@ public class HttpEngineService {
             return needsEmptyBody ? RequestBody.create("", null) : null;
         }
 
-        String normalized = bodyType.trim().toLowerCase();
+        String normalized = bodyType.trim().toLowerCase(Locale.ROOT);
         if ("form-data".equals(normalized)) {
             return buildMultipartBody(bodyContent);
         }
@@ -777,7 +797,7 @@ public class HttpEngineService {
         if (bytes == null || bytes.length == 0 || contentEncoding == null) {
             return bytes;
         }
-        String encoding = contentEncoding.trim().toLowerCase();
+        String encoding = contentEncoding.trim().toLowerCase(Locale.ROOT);
         try {
             if ("gzip".equals(encoding)) {
                 try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(bytes));
@@ -888,7 +908,7 @@ public class HttpEngineService {
         if (swingType == null) {
             return null;
         }
-        String t = swingType.trim().toLowerCase();
+        String t = swingType.trim().toLowerCase(Locale.ROOT);
         if ("urlencoded".equals(t)) {
             return "x-www-form-urlencoded";
         }
@@ -899,7 +919,7 @@ public class HttpEngineService {
         if (sharedType == null) {
             return null;
         }
-        String t = sharedType.trim().toLowerCase();
+        String t = sharedType.trim().toLowerCase(Locale.ROOT);
         if ("x-www-form-urlencoded".equals(t)) {
             return "urlencoded";
         }
@@ -913,7 +933,7 @@ public class HttpEngineService {
         if (rawType == null) {
             return "text/plain; charset=utf-8";
         }
-        String t = rawType.trim().toLowerCase();
+        String t = rawType.trim().toLowerCase(Locale.ROOT);
         if ("json".equals(t)) {
             return "application/json; charset=utf-8";
         }
@@ -934,7 +954,7 @@ public class HttpEngineService {
         if (mediaType == null) {
             return "text";
         }
-        String t = mediaType.toLowerCase();
+        String t = mediaType.toLowerCase(Locale.ROOT);
         int semi = t.indexOf(';');
         String mime = (semi >= 0 ? t.substring(0, semi) : t).trim();
         if (mime.contains("json")) {
@@ -1014,14 +1034,14 @@ public class HttpEngineService {
         Map<String, KeyValue> existingByKey = new java.util.LinkedHashMap<>();
         for (KeyValue kv : swingHeaders) {
             if (kv != null && kv.getKey() != null) {
-                existingByKey.put(kv.getKey().trim().toLowerCase(), kv);
+                existingByKey.put(kv.getKey().trim().toLowerCase(Locale.ROOT), kv);
             }
         }
         for (com.jcurl.plugin.model.component.Header h : shared.getHeaders()) {
             if (h == null || h.getKey() == null) {
                 continue;
             }
-            String keyLower = h.getKey().trim().toLowerCase();
+            String keyLower = h.getKey().trim().toLowerCase(Locale.ROOT);
             KeyValue existing = existingByKey.get(keyLower);
             if (existing != null) {
                 // 已有行: 仅更新 value, 保留 enabled/description

@@ -15,8 +15,6 @@ import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
-import javax.swing.RowSorter;
-import javax.swing.SortOrder;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableColumn;
 import javax.swing.table.TableRowSorter;
@@ -24,12 +22,9 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -133,24 +128,12 @@ public class FormDataPanel extends JPanel {
         JComboBox<String> typeCombo = new JComboBox<>(new String[]{"文本", "文件"});
         typeColumn.setCellEditor(new DefaultCellEditor(typeCombo));
 
-        // 表头点击排序: 点击表头切换升序/降序
+        // 表头点击排序: 使用 JTable 内建 TableRowSorter (点击表头自动切换升序/降序/不排序)。
+        // 不得再叠加自定义表头监听器: JTable 默认监听器与自定义监听器会先后触发两次
+        // setSortKeys, 自定义逻辑读取的是默认监听器刚更新过的状态, 两次求值叠加后
+        // 方向与用户预期相反 (点一次看似无排序或方向错乱)。
         sorter = new TableRowSorter<>(tableModel);
         t.setRowSorter(sorter);
-        t.getTableHeader().addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                int column = t.columnAtPoint(e.getPoint());
-                if (column < 0) {
-                    return;
-                }
-                int modelColumn = t.convertColumnIndexToModel(column);
-                SortOrder current = sorter.getSortKeys().isEmpty()
-                        ? SortOrder.UNSORTED
-                        : sorter.getSortKeys().get(0).getSortOrder();
-                SortOrder next = current == SortOrder.ASCENDING ? SortOrder.DESCENDING : SortOrder.ASCENDING;
-                sorter.setSortKeys(Collections.singletonList(new RowSorter.SortKey(modelColumn, next)));
-            }
-        });
 
         return t;
     }

@@ -6,6 +6,7 @@ import com.jcurl.model.RequestNode;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * cURL 命令解析器 — 将 cURL 命令文本解析为 RequestNode。
@@ -28,7 +29,7 @@ public class CurlParser {
                 .replaceAll("\\s+", " ")          // 多空格合一
                 .trim();
         // 2. 必须以 curl 开头
-        if (!cleaned.toLowerCase().startsWith("curl")) {
+        if (!cleaned.toLowerCase(Locale.ROOT).startsWith("curl")) {
             return null;
         }
         // 3. 用空格分割为 tokens, 注意引号内的空格不分割
@@ -46,7 +47,7 @@ public class CurlParser {
                 case "-X":
                 case "--request":
                     if (i + 1 < tokens.size()) {
-                        request.setMethod(tokens.get(++i).toUpperCase());
+                        request.setMethod(tokens.get(++i).toUpperCase(Locale.ROOT));
                     }
                     break;
                 case "-H":
@@ -117,8 +118,13 @@ public class CurlParser {
                     if (!token.startsWith("-")) {
                         String url = token.replaceAll("^['\"]", "").replaceAll("['\"]$", "");
                         if (!url.isEmpty()) {
-                            if (!url.toLowerCase().startsWith("http://")
-                                    && !url.toLowerCase().startsWith("https://")) {
+                            // curl 对一条命令只接受一个 URL (报 "only one URL allowed");
+                            // 已解析出 URL 后再遇非选项 token 视为解析失败, 不静默覆盖。
+                            if (request.getUrl() != null && !request.getUrl().isEmpty()) {
+                                return null;
+                            }
+                            if (!url.toLowerCase(Locale.ROOT).startsWith("http://")
+                                    && !url.toLowerCase(Locale.ROOT).startsWith("https://")) {
                                 url = "http://" + url;
                             }
                             request.setUrl(url);
@@ -155,6 +161,9 @@ public class CurlParser {
 
     /**
      * 将命令行文本分割为 tokens, 引号内的内容作为一个整体。
+     * <p>
+     * 引号内遇到反斜杠转义 (如 {@code \"} 或 {@code \\}) 时, 转义符与下一字符原样保留,
+     * 反斜杠后的引号不结束引号状态 —— 与 shell 及 Windows cmd 的转义语义一致。
      */
     private static List<String> tokenize(String line) {
         List<String> tokens = new ArrayList<>();
@@ -164,7 +173,15 @@ public class CurlParser {
 
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
-            if (c == '\'' && !inDoubleQuote) {
+            if ((c == '"' || c == '\\') && (inSingleQuote || inDoubleQuote)
+                    && i + 1 < line.length() && line.charAt(i + 1) != '\n') {
+                // 引号内转义: 原样保留反斜杠与下一字符, 跳过被转义的字符
+                current.append(c).append(line.charAt(i + 1));
+                i++;
+            } else if (c == '\n') {
+                // 引号内换行: 保留 (curl 的 --data 允许跨行内容)
+                current.append(c);
+            } else if (c == '\'' && !inDoubleQuote) {
                 inSingleQuote = !inSingleQuote;
             } else if (c == '"' && !inSingleQuote) {
                 inDoubleQuote = !inDoubleQuote;
