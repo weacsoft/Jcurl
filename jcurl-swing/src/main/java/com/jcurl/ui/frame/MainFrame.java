@@ -280,7 +280,7 @@ public class MainFrame extends JFrame {
         loadTestItem.addActionListener(e -> openLoadTestDialog());
         toolsMenu.add(loadTestItem);
         JMenuItem netToolsItem = new JMenuItem("网络工具...");
-        netToolsItem.setToolTipText("域名解析 / TCP 探测 / Telnet 会话");
+        netToolsItem.setToolTipText("域名解析（多 DNS 服务器） / TCP 探测 / Telnet 会话 / ICMP Ping / 路由追踪");
         netToolsItem.addActionListener(e -> openNetToolsDialog());
         toolsMenu.add(netToolsItem);
         menuBar.add(toolsMenu);

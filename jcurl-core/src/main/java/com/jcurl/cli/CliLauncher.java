@@ -44,7 +44,7 @@ public class CliLauncher {
 
     private static final Logger log = LoggerFactory.getLogger(CliLauncher.class);
 
-    private static final String VERSION = "0.1.2";
+    private static final String VERSION = "0.1.3";
 
     /**
      * CLI 主入口。
@@ -236,84 +236,138 @@ public class CliLauncher {
         }
     }
 
-    /** ping <host> [count] [timeoutSec]: ICMP 回显探测 */
+    /** ping <host> [-c 次数] [-w 秒]: ICMP 回显探测; 位置参数写法同样接受 */
     private static int runIcmpPing(String[] args, boolean silent) {
         if (args.length < 2) {
             if (!silent) {
-                System.err.println("用法: jcurl ping <host> [count] [timeoutSec]");
+                System.err.println("用法: jcurl ping <host> [-c 次数] [-w 秒]");
             }
             return 2;
         }
         String host = args[1];
         int count = 4;
         int timeoutMs = 3000;
-        if (args.length >= 3) {
-            try {
-                count = Integer.parseInt(args[2].trim());
-                if (count < 1 || count > 100) {
-                    System.err.println("探测次数超出有效范围 1-100: " + count);
+        int idx = 2;
+        // 兼容系统 ping/tracert 的选项写法: -c/-n 次数, -w/-W 超时(秒), -h/-m/-M 最大跳数
+        while (idx < args.length && args[idx].startsWith("-")) {
+            String opt = args[idx].toLowerCase();
+            if ("-c".equals(opt) || "-n".equals(opt)) {
+                if (idx + 1 >= args.length) {
+                    System.err.println("选项 " + args[idx] + " 缺少取值");
                     return 2;
                 }
-            } catch (NumberFormatException e) {
-                System.err.println("无效的探测次数: " + args[2]);
+                try {
+                    count = Integer.parseInt(args[++idx].trim());
+                } catch (NumberFormatException e) {
+                    System.err.println("无效的探测次数: " + args[idx]);
+                    return 2;
+                }
+                idx++;
+            } else if ("-w".equals(opt) || "-W".equals(opt)) {
+                if (idx + 1 >= args.length) {
+                    System.err.println("选项 " + args[idx] + " 缺少取值");
+                    return 2;
+                }
+                try {
+                    timeoutMs = parseTimeoutSec(args[++idx]);
+                } catch (NumberFormatException e) {
+                    System.err.println("无效的超时值(秒): " + args[idx]);
+                    return 2;
+                }
+                idx++;
+            } else {
+                System.err.println("不支持的选项: " + args[idx] + " (用法: jcurl ping <host> [-c 次数] [-w 秒])");
                 return 2;
             }
         }
-        if (args.length >= 4) {
-            double sec;
+        if (idx < args.length) {
             try {
-                sec = Double.parseDouble(args[3].trim());
+                count = Integer.parseInt(args[idx++].trim());
             } catch (NumberFormatException e) {
-                System.err.println("无效的超时值(秒): " + args[3]);
+                System.err.println("无效的探测次数: " + args[idx - 1]);
                 return 2;
             }
-            if (sec < 0) {
-                System.err.println("超时值不能为负: " + args[3]);
+        }
+        if (idx < args.length) {
+            try {
+                timeoutMs = parseTimeoutSec(args[idx++]);
+            } catch (NumberFormatException e) {
+                System.err.println("无效的超时值(秒): " + args[idx - 1]);
                 return 2;
             }
-            timeoutMs = (int) Math.round(sec * 1000.0);
+        }
+        if (count < 1 || count > 100) {
+            System.err.println("探测次数超出有效范围 1-100: " + count);
+            return 2;
         }
         IcmpPing.PingSummary summary = IcmpPing.ping(host, count, timeoutMs);
         System.out.print(summary.toString());
         return summary.getReceived() > 0 ? 0 : 1;
     }
 
-    /** tracert <host> [maxHops] [timeoutSec]: 路由追踪 */
+    /** tracert <host> [-m 跳数] [-w 秒]: 路由追踪; 位置参数写法同样接受 */
     private static int runTracert(String[] args, boolean silent) {
         if (args.length < 2) {
             if (!silent) {
-                System.err.println("用法: jcurl tracert <host> [maxHops] [timeoutSec]");
+                System.err.println("用法: jcurl tracert <host> [-m 跳数] [-w 秒]");
             }
             return 2;
         }
         String host = args[1];
         int maxHops = 30;
         int timeoutMs = 3000;
-        if (args.length >= 3) {
-            try {
-                maxHops = Integer.parseInt(args[2].trim());
-                if (maxHops < 1 || maxHops > 64) {
-                    System.err.println("最大跳数超出有效范围 1-64: " + maxHops);
+        int idx = 2;
+        // 兼容系统 tracert 的选项写法: -h/-m/-M 最大跳数, -w/-W 超时(秒)
+        while (idx < args.length && args[idx].startsWith("-")) {
+            String opt = args[idx].toLowerCase();
+            if ("-h".equals(opt) || "-m".equals(opt) || "-M".equals(opt)) {
+                if (idx + 1 >= args.length) {
+                    System.err.println("选项 " + args[idx] + " 缺少取值");
                     return 2;
                 }
-            } catch (NumberFormatException e) {
-                System.err.println("无效的最大跳数: " + args[2]);
+                try {
+                    maxHops = Integer.parseInt(args[++idx].trim());
+                } catch (NumberFormatException e) {
+                    System.err.println("无效的最大跳数: " + args[idx]);
+                    return 2;
+                }
+                idx++;
+            } else if ("-w".equals(opt) || "-W".equals(opt)) {
+                if (idx + 1 >= args.length) {
+                    System.err.println("选项 " + args[idx] + " 缺少取值");
+                    return 2;
+                }
+                try {
+                    timeoutMs = parseTimeoutSec(args[++idx]);
+                } catch (NumberFormatException e) {
+                    System.err.println("无效的超时值(秒): " + args[idx]);
+                    return 2;
+                }
+                idx++;
+            } else {
+                System.err.println("不支持的选项: " + args[idx] + " (用法: jcurl tracert <host> [-m 跳数] [-w 秒])");
                 return 2;
             }
         }
-        if (args.length >= 4) {
-            double sec;
+        if (idx < args.length) {
             try {
-                sec = Double.parseDouble(args[3].trim());
+                maxHops = Integer.parseInt(args[idx++].trim());
             } catch (NumberFormatException e) {
-                System.err.println("无效的超时值(秒): " + args[3]);
+                System.err.println("无效的最大跳数: " + args[idx - 1]);
                 return 2;
             }
-            if (sec < 0) {
-                System.err.println("超时值不能为负: " + args[3]);
+        }
+        if (idx < args.length) {
+            try {
+                timeoutMs = parseTimeoutSec(args[idx++]);
+            } catch (NumberFormatException e) {
+                System.err.println("无效的超时值(秒): " + args[idx - 1]);
                 return 2;
             }
-            timeoutMs = (int) Math.round(sec * 1000.0);
+        }
+        if (maxHops < 1 || maxHops > 64) {
+            System.err.println("最大跳数超出有效范围 1-64: " + maxHops);
+            return 2;
         }
         List<Traceroute.HopResult> hops = Traceroute.trace(host, maxHops, timeoutMs);
         for (Traceroute.HopResult hop : hops) {
@@ -344,18 +398,12 @@ public class CliLauncher {
             return 2;
         }
         if (args.length >= 4) {
-            double sec;
             try {
-                sec = Double.parseDouble(args[3].trim());
+                timeoutMs = parseTimeoutSec(args[3]);
             } catch (NumberFormatException e) {
                 System.err.println("无效的超时值(秒): " + args[3]);
                 return 2;
             }
-            if (sec < 0) {
-                System.err.println("超时值不能为负: " + args[3]);
-                return 2;
-            }
-            timeoutMs = (int) Math.round(sec * 1000.0);
         } else {
             timeoutMs = 5000;
         }
@@ -386,18 +434,12 @@ public class CliLauncher {
             return 2;
         }
         if (args.length >= 4) {
-            double sec;
             try {
-                sec = Double.parseDouble(args[3].trim());
+                timeoutMs = parseTimeoutSec(args[3]);
             } catch (NumberFormatException e) {
                 System.err.println("无效的超时值(秒): " + args[3]);
                 return 2;
             }
-            if (sec < 0) {
-                System.err.println("超时值不能为负: " + args[3]);
-                return 2;
-            }
-            timeoutMs = (int) Math.round(sec * 1000.0);
         } else {
             timeoutMs = 10000;
         }
@@ -419,6 +461,33 @@ public class CliLauncher {
             session.close();
         }
         return 0;
+    }
+
+    /**
+     * 判断输出路径是否为空设备 (Windows 的 NUL 或 Unix 的 /dev/null)。
+     */
+    private static boolean isNulDevice(String path) {
+        if (path == null) {
+            return false;
+        }
+        String normalized = path.trim().replace('/', '\\');
+        if ("NUL".equalsIgnoreCase(normalized)) {
+            return true;
+        }
+        return "/dev/null".equals(path.trim());
+    }
+
+    /**
+     * 解析超时参数(秒, 支持小数)为毫秒。
+     *
+     * @throws NumberFormatException 取值非数字或为负数
+     */
+    private static int parseTimeoutSec(String text) {
+        double sec = Double.parseDouble(text.trim());
+        if (sec < 0) {
+            throw new NumberFormatException("negative: " + text);
+        }
+        return (int) Math.round(sec * 1000.0);
     }
 
     /**
@@ -465,8 +534,23 @@ public class CliLauncher {
         boolean closeAfter;
         if (options.getOutput() != null) {
             try {
-                out = Files.newOutputStream(Paths.get(options.getOutput()));
-                closeAfter = true;
+                // Windows 空设备 NUL 与 Unix /dev/null 等价: 丢弃输出而不建文件
+                String outName = options.getOutput();
+                if (isNulDevice(outName)) {
+                    out = new java.io.OutputStream() {
+                        @Override
+                        public void write(int b) {
+                        }
+
+                        @Override
+                        public void write(byte[] b, int off, int len) {
+                        }
+                    };
+                    closeAfter = false;
+                } else {
+                    out = Files.newOutputStream(Paths.get(outName));
+                    closeAfter = true;
+                }
             } catch (IOException e) {
                 log.error("无法打开输出文件: {}", options.getOutput(), e);
                 if (!options.isSilent()) {
@@ -805,9 +889,9 @@ public class CliLauncher {
         sb.append(nl);
         sb.append("网络工具子命令 (不发起 HTTP 请求):").append(nl);
         sb.append("  nslookup <host> [dns1,dns2...]  DNS 解析, 打印全部地址记录 (可指定多个 DNS 服务器)").append(nl);
-        sb.append("  ping <host> [count] [秒]   ICMP 回显探测 (等价 ping)").append(nl);
+        sb.append("  ping <host> [-c 次数] [-w 秒]   ICMP 回显探测 (等价 ping)").append(nl);
         sb.append("  tcping <host> <port> [秒]  TCP 端口连通性探测 (等价 tcping)").append(nl);
-        sb.append("  tracert <host> [maxHops]   路由追踪 (等价 tracert/traceroute)").append(nl);
+        sb.append("  tracert <host> [-m 跳数] [-w 秒]  路由追踪 (等价 tracert/traceroute)").append(nl);
         sb.append("  telnet <host> <port> [秒]  交互式 TCP 会话 (输入 quit/exit 退出)").append(nl);
         sb.append(nl);
         sb.append("write-out 变量:").append(nl);

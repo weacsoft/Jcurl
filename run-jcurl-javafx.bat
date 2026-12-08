@@ -18,7 +18,7 @@ if not exist "%JAVA_EXE%" (
 )
 
 set "JAR_DIR=%~dp0"
-set "JAR_FILE=%JAR_DIR%jcurl-javafx\target\jcurl-javafx-0.1.2.jar"
+set "JAR_FILE=%JAR_DIR%jcurl-javafx\target\jcurl-javafx-0.1.3.jar"
 
 if not exist "%JAR_FILE%" (
     echo [ERROR] JAR not found: %JAR_FILE%

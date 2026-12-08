@@ -250,7 +250,7 @@ mvn clean test
 
 ### 启动
 ```
-java -jar target/jcurl-swing-0.1.2.jar
+java -jar target/jcurl-swing-0.1.3.jar
 → 窗口显示约 0.8~0.9 秒 (2026-11 去 Spring 化并预热后)
 → 无异常
 ```
@@ -258,8 +258,8 @@ java -jar target/jcurl-swing-0.1.2.jar
 ### 打包
 ```
 mvn package
-→ target/jcurl-swing-0.1.2.jar
-→ java -jar target/jcurl-swing-0.1.2.jar
+→ target/jcurl-swing-0.1.3.jar
+→ java -jar target/jcurl-swing-0.1.3.jar
 ```
 
 ## 八、已实现 vs 待实现
@@ -333,7 +333,7 @@ cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am clean compile
 cd D:\0code\Java\JCurl; mvn -pl jcurl-swing test
 
 # 启动(Swing 模块)
-cd D:\0code\Java\JCurl; java -jar jcurl-swing\target\jcurl-swing-0.1.2.jar
+cd D:\0code\Java\JCurl; java -jar jcurl-swing\target\jcurl-swing-0.1.3.jar
 
 # 打包(Swing 模块)
 cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am package
