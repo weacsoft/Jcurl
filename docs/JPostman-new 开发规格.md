@@ -21,7 +21,7 @@
 
 ```
 JCurl/(Git 仓库根目录,D:\0code\Java\JCurl)
-├── pom.xml                     (父 POM: 聚合 5 模块, groupId=com.jcurl, version=0.1.0)
+├── pom.xml                     (父 POM: 聚合 5 模块, groupId=com.jcurl, version=0.1.1)
 ├── jcurl-plugin-api/          (共享插件 API, JDK 8, 所有模块依赖)
 │   └── src/main/java/com/jcurl/plugin/
 │       ├── JcurlPlugin.java  ExtensionPoint.java  PluginContext.java
@@ -676,8 +676,8 @@ Jcurl JavaFX 版的 UI 组件, 对应 Swing 版的每个 Panel/Dialog:
 
 ```bash
 mvn -pl jcurl-swing -am package
-# 产物: jcurl-swing/target/jcurl-swing-0.1.0.jar
-# 运行: java -jar jcurl-swing-0.1.0.jar (JRE 8+)
+# 产物: jcurl-swing/target/jcurl-swing-0.1.1.jar
+# 运行: java -jar jcurl-swing-0.1.1.jar (JRE 8+)
 ```
 
 ### 7.2 Win11 版(JavaFX, JDK 21)
@@ -685,15 +685,15 @@ mvn -pl jcurl-swing -am package
 ```bash
 # 注: 本模块 --release 21, 需用 JDK 21 构建; 产物为 Java 21 字节码
 mvn -pl jcurl-javafx -am package
-# 产物: jcurl-javafx/target/jcurl-javafx-0.1.0.jar
-# 运行: java -jar jcurl-javafx-0.1.0.jar (JDK 21+)
+# 产物: jcurl-javafx/target/jcurl-javafx-0.1.1.jar
+# 运行: java -jar jcurl-javafx-0.1.1.jar (JDK 21+)
 ```
 
 ### 7.3 CLI(jcurl-core)
 
 ```bash
 mvn -pl jcurl-core -am package -DskipTests
-# 产物: jcurl-core/target/jcurl-core-0.1.0-exec.jar(curl 兼容 CLI)
+# 产物: jcurl-core/target/jcurl-core-0.1.1-exec.jar(curl 兼容 CLI)
 # 运行: java -jar ...-exec.jar <url> [选项]  |  java -jar ...-exec.jar nslookup|ping|tcping|telnet ...
 ```
 

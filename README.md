@@ -76,10 +76,10 @@ cd Jcurl
 mvn clean package -DskipTests
 
 # 3. Verify build output — JAR files are generated in each module's target/ directory:
-#    jcurl-core/target/jcurl-core-0.1.0-exec.jar     (CLI)
-#    jcurl-javafx/target/jcurl-javafx-0.1.0.jar       (JavaFX GUI)
-#    jcurl-swing/target/jcurl-swing-0.1.0.jar         (Swing GUI)
-#    jcurl-plugin-demo/target/jcurl-plugin-demo-0.1.0.jar  (Demo JAR plugin)
+#    jcurl-core/target/jcurl-core-0.1.1-exec.jar     (CLI)
+#    jcurl-javafx/target/jcurl-javafx-0.1.1.jar       (JavaFX GUI)
+#    jcurl-swing/target/jcurl-swing-0.1.1.jar         (Swing GUI)
+#    jcurl-plugin-demo/target/jcurl-plugin-demo-0.1.1.jar  (Demo JAR plugin)
 ```
 
 > **Note**: `jcurl-plugin-api` and `jcurl-swing` are compiled with `--release 8` to ensure JDK 8 runtime compatibility. `jcurl-core` also runs on JDK 8+, while `jcurl-javafx` requires JDK 21+ at runtime.
@@ -90,15 +90,15 @@ mvn clean package -DskipTests
 
 ```bash
 # CLI mode (curl-compatible) — requires JDK 8+
-java --add-modules jdk.compiler -jar jcurl-core/target/jcurl-core-0.1.0-exec.jar https://httpbin.org/get
+java --add-modules jdk.compiler -jar jcurl-core/target/jcurl-core-0.1.1-exec.jar https://httpbin.org/get
 
 # JavaFX GUI — requires JDK 21+
-java --add-modules jdk.compiler -jar jcurl-javafx/target/jcurl-javafx-0.1.0.jar
+java --add-modules jdk.compiler -jar jcurl-javafx/target/jcurl-javafx-0.1.1.jar
 
 # Swing GUI — requires JDK 8+ (use JDK for .java plugin compilation)
-java -jar jcurl-swing/target/jcurl-swing-0.1.0.jar
+java -jar jcurl-swing/target/jcurl-swing-0.1.1.jar
 # Or with JDK for plugin compilation support:
-java --add-modules jdk.compiler -jar jcurl-swing/target/jcurl-swing-0.1.0.jar
+java --add-modules jdk.compiler -jar jcurl-swing/target/jcurl-swing-0.1.1.jar
 ```
 
 Or use the launch scripts (auto-detects JDK and `--add-modules`):
@@ -256,10 +256,10 @@ cd Jcurl
 mvn clean package -DskipTests
 
 # 3. 验证编译产物 — JAR 文件生成在各模块的 target/ 目录下：
-#    jcurl-core/target/jcurl-core-0.1.0-exec.jar       (CLI 命令行)
-#    jcurl-javafx/target/jcurl-javafx-0.1.0.jar         (JavaFX 图形界面)
-#    jcurl-swing/target/jcurl-swing-0.1.0.jar           (Swing 图形界面)
-#    jcurl-plugin-demo/target/jcurl-plugin-demo-0.1.0.jar  (JAR 插件示例)
+#    jcurl-core/target/jcurl-core-0.1.1-exec.jar       (CLI 命令行)
+#    jcurl-javafx/target/jcurl-javafx-0.1.1.jar         (JavaFX 图形界面)
+#    jcurl-swing/target/jcurl-swing-0.1.1.jar           (Swing 图形界面)
+#    jcurl-plugin-demo/target/jcurl-plugin-demo-0.1.1.jar  (JAR 插件示例)
 ```
 
 > **说明**：`jcurl-plugin-api`、`jcurl-swing` 与 `jcurl-core` 均使用 `--release 8` 编译，确保 JDK 8 运行时兼容；`jcurl-javafx` 模块运行时需要 JDK 21+。
@@ -270,15 +270,15 @@ mvn clean package -DskipTests
 
 ```bash
 # CLI 模式 (curl 兼容) — 需要 JDK 8+
-java --add-modules jdk.compiler -jar jcurl-core/target/jcurl-core-0.1.0-exec.jar https://httpbin.org/get
+java --add-modules jdk.compiler -jar jcurl-core/target/jcurl-core-0.1.1-exec.jar https://httpbin.org/get
 
 # JavaFX 图形界面 — 需要 JDK 21+
-java --add-modules jdk.compiler -jar jcurl-javafx/target/jcurl-javafx-0.1.0.jar
+java --add-modules jdk.compiler -jar jcurl-javafx/target/jcurl-javafx-0.1.1.jar
 
 # Swing 图形界面 — 需要 JDK 8+（使用 JDK 可获得 .java 插件编译能力）
-java -jar jcurl-swing/target/jcurl-swing-0.1.0.jar
+java -jar jcurl-swing/target/jcurl-swing-0.1.1.jar
 # 或使用 JDK 以支持插件编译：
-java --add-modules jdk.compiler -jar jcurl-swing/target/jcurl-swing-0.1.0.jar
+java --add-modules jdk.compiler -jar jcurl-swing/target/jcurl-swing-0.1.1.jar
 ```
 
 或使用启动脚本（自动检测 JDK 和 `--add-modules`）：

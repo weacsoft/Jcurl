@@ -11,7 +11,7 @@ if "%JAVA_HOME%"=="" (
 
 set "JAVA_EXE=%JAVA_HOME%\bin\java.exe"
 set "JAR_DIR=%~dp0"
-set "JAR_FILE=%JAR_DIR%jcurl-core\target\jcurl-core-0.1.0-exec.jar"
+set "JAR_FILE=%JAR_DIR%jcurl-core\target\jcurl-core-0.1.1-exec.jar"
 
 if not exist "%JAR_FILE%" (
     echo [ERROR] JAR not found: %JAR_FILE%

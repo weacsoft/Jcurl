@@ -4,7 +4,7 @@ REM Jcurl (Swing) launcher
 REM Requires JDK 8+ (JDK required for .java plugin compilation)
 
 set "JAR_DIR=%~dp0"
-set "JAR_FILE=%JAR_DIR%jcurl-swing\target\jcurl-swing-0.1.0.jar"
+set "JAR_FILE=%JAR_DIR%jcurl-swing\target\jcurl-swing-0.1.1.jar"
 
 if not exist "%JAR_FILE%" (
     echo [ERROR] JAR not found: %JAR_FILE%

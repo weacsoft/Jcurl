@@ -1,6 +1,6 @@
 # Jcurl 项目交接文档(Swing 模块)
 
-> 最后更新: 2026-12-06(2026-11-29 第二轮全仓审计修复、v0.1.0 发布与文档修订)
+> 最后更新: 2026-12-06(2026-11-29 第二轮全仓审计修复、v0.1.1 发布与文档修订)
 > 项目路径: `D:\0code\Java\JCurl`(本文档描述其中的 Swing 模块 `jcurl-swing`,JDK 8 / Win7 兼容;项目另含 core / javafx / plugin-api / plugin-demo 模块)
 
 ---
@@ -250,7 +250,7 @@ mvn clean test
 
 ### 启动
 ```
-java -jar target/jcurl-swing-0.1.0.jar
+java -jar target/jcurl-swing-0.1.1.jar
 → 窗口显示约 0.8~0.9 秒 (2026-11 去 Spring 化并预热后)
 → 无异常
 ```
@@ -258,8 +258,8 @@ java -jar target/jcurl-swing-0.1.0.jar
 ### 打包
 ```
 mvn package
-→ target/jcurl-swing-0.1.0.jar
-→ java -jar target/jcurl-swing-0.1.0.jar
+→ target/jcurl-swing-0.1.1.jar
+→ java -jar target/jcurl-swing-0.1.1.jar
 ```
 
 ## 八、已实现 vs 待实现
@@ -333,7 +333,7 @@ cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am clean compile
 cd D:\0code\Java\JCurl; mvn -pl jcurl-swing test
 
 # 启动(Swing 模块)
-cd D:\0code\Java\JCurl; java -jar jcurl-swing\target\jcurl-swing-0.1.0.jar
+cd D:\0code\Java\JCurl; java -jar jcurl-swing\target\jcurl-swing-0.1.1.jar
 
 # 打包(Swing 模块)
 cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am package
