@@ -16,12 +16,14 @@
     <description>本地 API 调试工具 - Swing 桌面应用 (纯 JDK8, 无 Spring 依赖)</description>
 
     <properties>
-        <java.version>11</java.version>
+        <java.version>8</java.version>
         <maven.compiler.release>8</maven.compiler.release>
         <spring-boot.version>2.7.18</spring-boot.version>
         <okhttp.version>4.12.1</okhttp.version>
         <flatlaf.version>3.8</flatlaf.version>
-        <miglayout.version>11.5.2</miglayout.version>
+        <!-- MigLayout 5.3 为 Java 8 字节码(major 52); 11.x 需 Java 11+(55)/Java 21+(65)。
+             为支持 JDK 8 编译与运行, 固定使用 5.3 -->
+        <miglayout.version>5.3</miglayout.version>
     </properties>
 
 

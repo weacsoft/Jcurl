@@ -27,7 +27,7 @@ Jcurl is a desktop HTTP API client inspired by Postman, with a curl-compatible C
 |--------|-------------|------------|
 | `jcurl-plugin-api` | Shared plugin API (JDK 8) | JDK 8, Jackson annotations |
 | `jcurl-core` | Core backend + CLI | OkHttp 4.12.1, Jackson, JDK 8 (no Spring) |
-| `jcurl-javafx` | Modern GUI (Win10+) | JavaFX 21, RichTextFX, JDK 21 |
+| `jcurl-javafx` | Modern GUI (Win10+) | JavaFX 21, RichTextFX, JDK 17+ |
 | `jcurl-swing` | Legacy GUI (Win7+) | Swing, FlatLaf, JDK 8 (no Spring) |
 | `jcurl-plugin-demo` | Demo JAR plugin | JDK 8 |
 
@@ -61,9 +61,9 @@ Jcurl is a desktop HTTP API client inspired by Postman, with a curl-compatible C
 
 #### Prerequisites
 
-- **JDK 21+** required for a full reactor build (the JavaFX module targets JDK 21; JDK 8 modules are compiled with `--release 8`)
+- **JDK 17+** required for a full reactor build that includes the JavaFX module. On JDK 8 or 11 the reactor automatically skips `jcurl-javafx` and builds the remaining modules.
 - **Maven 3.6+**
-- Set `JAVA_HOME` to your JDK 21+ installation directory
+- Set `JAVA_HOME` to your JDK installation directory (JDK 17 or 21 recommended; JDK 8 builds everything except the JavaFX module)
 
 #### Steps
 
@@ -82,7 +82,7 @@ mvn clean package -DskipTests
 #    jcurl-plugin-demo/target/jcurl-plugin-demo-0.1.1.jar  (Demo JAR plugin)
 ```
 
-> **Note**: `jcurl-plugin-api` and `jcurl-swing` are compiled with `--release 8` to ensure JDK 8 runtime compatibility. `jcurl-core` also runs on JDK 8+, while `jcurl-javafx` requires JDK 21+ at runtime.
+> **Note**: `jcurl-plugin-api`, `jcurl-core` and `jcurl-swing` are compiled with `--release 8` (Java 8 bytecode), so they run on JDK 8 and later. `jcurl-javafx` is compiled with `--release 17` (Java 17 bytecode) and requires JDK 17+ at runtime; it is only built when the JDK is 17 or newer.
 
 > **Tip**: If you only need the Swing version and have JDK 8, you can build individual modules: `mvn clean package -DskipTests -pl jcurl-plugin-api,jcurl-swing -am`
 
@@ -92,7 +92,7 @@ mvn clean package -DskipTests
 # CLI mode (curl-compatible) — requires JDK 8+
 java --add-modules jdk.compiler -jar jcurl-core/target/jcurl-core-0.1.1-exec.jar https://httpbin.org/get
 
-# JavaFX GUI — requires JDK 21+
+# JavaFX GUI — requires JDK 17+
 java --add-modules jdk.compiler -jar jcurl-javafx/target/jcurl-javafx-0.1.1.jar
 
 # Swing GUI — requires JDK 8+ (use JDK for .java plugin compilation)
@@ -128,8 +128,11 @@ java -jar jcurl-core.jar -F "file=@photo.jpg" -F "name=hello" https://httpbin.or
 
 # Network diagnostics (no HTTP request is made)
 java -jar jcurl-core.jar nslookup example.com
-java -jar jcurl-core.jar ping 1.1.1.1 443
+java -jar jcurl-core.jar nslookup example.com 8.8.8.8,223.5.5.5
+java -jar jcurl-core.jar ping 1.1.1.1
+java -jar jcurl-core.jar ping 1.1.1.1 8
 java -jar jcurl-core.jar tcping 1.1.1.1 443
+java -jar jcurl-core.jar tracert 1.1.1.1
 java -jar jcurl-core.jar telnet 127.0.0.1 25
 ```
 
@@ -184,9 +187,9 @@ jcurl/
 
 ### Requirements
 
-- **Build**: JDK 21+ and Maven 3.6+
+- **Build**: JDK 17+ (or JDK 8/11 for all modules except JavaFX) and Maven 3.6+
 - **CLI runtime**: JDK 8+
-- **JavaFX runtime**: JDK 21+
+- **JavaFX runtime**: JDK 17+
 - **Swing runtime**: JDK 8+ (Win7 compatible)
 - **Plugin compilation**: JDK required (JRE cannot compile `.java` plugins; `.jar` plugins work in JRE)
 
@@ -207,7 +210,7 @@ Jcurl 是一个受 Postman 启发的桌面 HTTP API 客户端，同时提供 cur
 |------|------|--------|
 | `jcurl-plugin-api` | 共享插件 API (JDK 8) | JDK 8, Jackson annotations |
 | `jcurl-core` | 核心后端 + CLI 命令行 | OkHttp 4.12.1, Jackson, JDK 8 (无 Spring) |
-| `jcurl-javafx` | 新版图形界面 (Win10+) | JavaFX 21, RichTextFX, JDK 21 |
+| `jcurl-javafx` | 新版图形界面 (Win10+) | JavaFX 21, RichTextFX, JDK 17+ |
 | `jcurl-swing` | 旧版图形界面 (Win7+) | Swing, FlatLaf, JDK 8 (无 Spring) |
 | `jcurl-plugin-demo` | JAR 插件示例 | JDK 8 |
 
@@ -224,7 +227,7 @@ Jcurl 是一个受 Postman 启发的桌面 HTTP API 客户端，同时提供 cur
 - **性能测试** — 并发请求，百分位统计（p50/p90/p99）
 - **集合管理** — 拖拽排序，支持导入（Postman v2.1、OpenAPI 3.0、cURL）/导出（Postman v2.1、cURL）
 - **自动请求头** — 5 个静态默认头 + 按 body 类型推导的 Content-Type；自动头在界面中只读展示
-- **网络诊断** — CLI 子命令 `nslookup`（DNS 解析）、`ping`/`tcping`（TCP 连通探测）、`telnet`（交互式会话）；Swing 界面"工具 → 网络工具"对话框与 JavaFX 界面网络工具页均提供同等功能
+- **网络诊断** — CLI 子命令 `nslookup`（DNS 解析，支持指定多个 DNS 服务器）、`ping`（ICMP 回显探测）、`tcping`（TCP 连通探测）、`tracert`（路由追踪）、`telnet`（交互式会话）；Swing 界面"工具 → 网络工具"对话框与 JavaFX 界面网络工具页均提供同等功能
 - **curl 语义** — 未提供 `-L` 时不自动跟随重定向；默认执行 TLS 证书验证（`-k` 跳过）；`--resolve` 自定义 DNS；`--max-time`/`--connect-timeout` 支持小数秒；`%{url_effective}` 返回重定向后的最终 URL
 
 ### 运行截图
@@ -241,9 +244,9 @@ Jcurl 是一个受 Postman 启发的桌面 HTTP API 客户端，同时提供 cur
 
 #### 前置条件
 
-- **JDK 21+**（完整编译所有模块所需；JavaFX 模块目标为 JDK 21，JDK 8 模块使用 `--release 8` 交叉编译）
+- **JDK 17+**（编译包含 JavaFX 模块的完整工程所需；JDK 8/11 下工程自动跳过 JavaFX 模块，其余模块照常构建。JavaFX 模块目标为 JDK 17 字节码，JDK 8 模块使用 `--release 8` 交叉编译）
 - **Maven 3.6+**
-- 设置 `JAVA_HOME` 指向 JDK 21+ 安装目录
+- 设置 `JAVA_HOME` 指向 JDK 安装目录（推荐 JDK 17 或 21；JDK 8 可构建除 JavaFX 外的全部模块）
 
 #### 编译步骤
 
@@ -262,7 +265,7 @@ mvn clean package -DskipTests
 #    jcurl-plugin-demo/target/jcurl-plugin-demo-0.1.1.jar  (JAR 插件示例)
 ```
 
-> **说明**：`jcurl-plugin-api`、`jcurl-swing` 与 `jcurl-core` 均使用 `--release 8` 编译，确保 JDK 8 运行时兼容；`jcurl-javafx` 模块运行时需要 JDK 21+。
+> **说明**：`jcurl-plugin-api`、`jcurl-swing` 与 `jcurl-core` 均使用 `--release 8` 编译，确保 JDK 8 运行时兼容；`jcurl-javafx` 模块使用 `--release 17` 编译，运行时需要 JDK 17+，且仅在 JDK 17+ 环境下构建。
 
 > **提示**：如果只需要 Swing 版本且只有 JDK 8，可以单独编译：`mvn clean package -DskipTests -pl jcurl-plugin-api,jcurl-swing -am`
 
@@ -272,7 +275,7 @@ mvn clean package -DskipTests
 # CLI 模式 (curl 兼容) — 需要 JDK 8+
 java --add-modules jdk.compiler -jar jcurl-core/target/jcurl-core-0.1.1-exec.jar https://httpbin.org/get
 
-# JavaFX 图形界面 — 需要 JDK 21+
+# JavaFX 图形界面 — 需要 JDK 17+
 java --add-modules jdk.compiler -jar jcurl-javafx/target/jcurl-javafx-0.1.1.jar
 
 # Swing 图形界面 — 需要 JDK 8+（使用 JDK 可获得 .java 插件编译能力）
@@ -331,9 +334,9 @@ public class MyPlugin implements RequestInterceptor, ResponseInterceptor,
 
 ### 环境要求
 
-- **编译**：JDK 21+ 和 Maven 3.6+
+- **编译**：JDK 17+ 和 Maven 3.6+（JDK 8/11 可构建除 JavaFX 外的全部模块）
 - **CLI 运行**：JDK 8+
-- **JavaFX 运行**：JDK 21+
+- **JavaFX 运行**：JDK 17+
 - **Swing 运行**：JDK 8+（兼容 Win7）
 - **插件编译**：需要 JDK 环境（JRE 无法编译 `.java` 插件，但 `.jar` 插件可在 JRE 中运行）
 

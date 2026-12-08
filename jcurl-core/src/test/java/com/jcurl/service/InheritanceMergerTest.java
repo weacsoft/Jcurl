@@ -1,4 +1,5 @@
 package com.jcurl.service;
+import static com.jcurl.testcompat.TestCompat.listOf;
 
 import com.jcurl.model.Collection;
 import com.jcurl.model.RequestNode;
@@ -85,8 +86,8 @@ class InheritanceMergerTest {
         @Test
         @DisplayName("集合级与请求级不同 Key 合并")
         void shouldMergeDifferentKeys() {
-            List<Header> collectionHeaders = List.of(new Header("X-Trace-Id", "abc123"));
-            List<Header> requestHeaders = List.of(new Header("Accept", "application/json"));
+            List<Header> collectionHeaders = listOf(new Header("X-Trace-Id", "abc123"));
+            List<Header> requestHeaders = listOf(new Header("Accept", "application/json"));
 
             List<Header> result = merger.mergeHeaders(collectionHeaders, requestHeaders);
 
@@ -98,8 +99,8 @@ class InheritanceMergerTest {
         @Test
         @DisplayName("请求级同名 Header 覆盖集合级")
         void requestHeaderShouldOverrideCollectionHeader() {
-            List<Header> collectionHeaders = List.of(new Header("Content-Type", "application/xml"));
-            List<Header> requestHeaders = List.of(new Header("Content-Type", "application/json"));
+            List<Header> collectionHeaders = listOf(new Header("Content-Type", "application/xml"));
+            List<Header> requestHeaders = listOf(new Header("Content-Type", "application/json"));
 
             List<Header> result = merger.mergeHeaders(collectionHeaders, requestHeaders);
 
@@ -110,8 +111,8 @@ class InheritanceMergerTest {
         @Test
         @DisplayName("Header Key 大小写不敏感去重")
         void headerKeyCaseInsensitive() {
-            List<Header> collectionHeaders = List.of(new Header("Content-Type", "application/xml"));
-            List<Header> requestHeaders = List.of(new Header("content-type", "application/json"));
+            List<Header> collectionHeaders = listOf(new Header("Content-Type", "application/xml"));
+            List<Header> requestHeaders = listOf(new Header("content-type", "application/json"));
 
             List<Header> result = merger.mergeHeaders(collectionHeaders, requestHeaders);
 
@@ -121,7 +122,7 @@ class InheritanceMergerTest {
         @Test
         @DisplayName("集合级为空时只使用请求级")
         void emptyCollectionHeaders() {
-            List<Header> requestHeaders = List.of(new Header("Accept", "application/json"));
+            List<Header> requestHeaders = listOf(new Header("Accept", "application/json"));
             List<Header> result = merger.mergeHeaders(null, requestHeaders);
             assertEquals(1, result.size());
         }
@@ -129,7 +130,7 @@ class InheritanceMergerTest {
         @Test
         @DisplayName("请求级为空时只使用集合级")
         void emptyRequestHeaders() {
-            List<Header> collectionHeaders = List.of(new Header("X-Trace-Id", "abc123"));
+            List<Header> collectionHeaders = listOf(new Header("X-Trace-Id", "abc123"));
             List<Header> result = merger.mergeHeaders(collectionHeaders, null);
             assertEquals(1, result.size());
         }
@@ -138,7 +139,7 @@ class InheritanceMergerTest {
         @DisplayName("合并结果为深拷贝,修改不影响原始对象")
         void resultShouldBeDeepCopy() {
             Header collectionHeader = new Header("X-Custom", "original");
-            List<Header> collectionHeaders = List.of(collectionHeader);
+            List<Header> collectionHeaders = listOf(collectionHeader);
 
             List<Header> result = merger.mergeHeaders(collectionHeaders, null);
             result.get(0).setValue("modified");

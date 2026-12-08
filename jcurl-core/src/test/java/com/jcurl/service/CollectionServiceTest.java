@@ -1,4 +1,5 @@
 package com.jcurl.service;
+import static com.jcurl.testcompat.TestCompat.listOf;
 import com.jcurl.config.AppContext;
 import com.jcurl.config.AppProperties;
 import com.jcurl.store.JsonStoreService;
@@ -301,7 +302,7 @@ class CollectionServiceTest {
 
             // 原始顺序: A, B, C → 新顺序: C, A, B
             collectionService.reorderNodes(collection, null,
-                    List.of(req3.getId(), req1.getId(), req2.getId()));
+                    listOf(req3.getId(), req1.getId(), req2.getId()));
 
             assertEquals("C", collection.getItems().get(0).getName());
             assertEquals("A", collection.getItems().get(1).getName());
@@ -339,7 +340,7 @@ class CollectionServiceTest {
             FolderNode loadedFolder1 = (FolderNode) loaded.getItems().stream()
                     .filter(CollectionItem::isFolder)
                     .findFirst()
-                    .orElseThrow();
+                    .orElseThrow(() -> new java.util.NoSuchElementException());
             assertEquals("模块A", loadedFolder1.getName());
             assertEquals(3, loadedFolder1.getItems().size()); // 请求A1 + 请求A2 + 子模块
 
@@ -347,7 +348,7 @@ class CollectionServiceTest {
             FolderNode loadedSub = (FolderNode) loadedFolder1.getItems().stream()
                     .filter(CollectionItem::isFolder)
                     .findFirst()
-                    .orElseThrow();
+                    .orElseThrow(() -> new java.util.NoSuchElementException());
             assertEquals(1, loadedSub.getItems().size());
             assertEquals("深层请求", loadedSub.getItems().get(0).getName());
         }

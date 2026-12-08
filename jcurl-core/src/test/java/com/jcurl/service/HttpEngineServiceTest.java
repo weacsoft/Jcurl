@@ -1,4 +1,6 @@
 package com.jcurl.service;
+import com.jcurl.testcompat.FilesCompat;
+import java.util.List;
 import com.jcurl.config.AppContext;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -190,7 +192,7 @@ class HttpEngineServiceTest {
 
         // 创建临时文件用于上传测试
         Path tempFile = Files.createTempFile("test-upload", ".txt");
-        Files.writeString(tempFile, "file content here");
+        FilesCompat.writeString(tempFile, "file content here");
 
         try {
             RequestConfig config = new RequestConfig("POST", server.url("/api/upload").toString());
@@ -378,7 +380,7 @@ class HttpEngineServiceTest {
         RequestConfig config = new RequestConfig("GET", server.url("/api/slow").toString());
 
         // 异步发起请求
-        var future = httpEngine.executeAsync(config, "test-cancel");
+        java.util.concurrent.CompletableFuture<ResponseData> future = httpEngine.executeAsync(config, "test-cancel");
 
         // 等待确保请求已发出并在进行中
         Thread.sleep(500);
@@ -434,7 +436,7 @@ class HttpEngineServiceTest {
         server.enqueue(new MockResponse().setBody("ok").setResponseCode(200));
 
         Path tempFile = Files.createTempFile("test-img", ".png");
-        Files.writeString(tempFile, "fake-png-bytes");
+        FilesCompat.writeString(tempFile, "fake-png-bytes");
         try {
             RequestConfig config = new RequestConfig("POST", server.url("/api/upload").toString());
             config.setBody(new RequestBody("form-data"));

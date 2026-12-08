@@ -1,4 +1,5 @@
 package com.jcurl.service;
+import static com.jcurl.testcompat.TestCompat.mapOf;
 
 
 import com.jcurl.model.Collection;
@@ -27,7 +28,7 @@ class VariableResolverTest {
         env.getVariables().add(new Variable("host", "env.example.com"));
 
         VariableScope scope = new VariableScope(
-                Map.of("host", "local.example.com"), env, null, null);
+                mapOf("host", "local.example.com"), env, null, null);
 
         String result = resolver.resolve("https://{{host}}/api", scope);
         assertEquals("https://local.example.com/api", result);
@@ -186,7 +187,7 @@ class VariableResolverTest {
         env.getVariables().add(new Variable("shared", "env-shared")); // 覆盖集合级
 
         VariableScope scope = new VariableScope(
-                Map.of("local_var", "local-val"), env, col, globals);
+                mapOf("local_var", "local-val"), env, col, globals);
 
         List<VariableEntry> entries = resolver.listAvailable(scope);
 
@@ -229,7 +230,7 @@ class VariableResolverTest {
         Environment env = new Environment("env1", "开发");
         env.getVariables().add(new Variable("e", "env"));
 
-        VariableScope scope = new VariableScope(Map.of("l", "local"), env, col, globals);
+        VariableScope scope = new VariableScope(mapOf("l", "local"), env, col, globals);
         String result = resolver.resolve("{{l}}-{{e}}-{{c}}-{{g}}", scope);
         assertEquals("local-env-collection-global", result);
     }

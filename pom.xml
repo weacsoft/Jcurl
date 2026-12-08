@@ -20,10 +20,27 @@
     <modules>
         <module>jcurl-plugin-api</module>
         <module>jcurl-core</module>
-        <module>jcurl-javafx</module>
         <module>jcurl-swing</module>
         <module>jcurl-plugin-demo</module>
     </modules>
+
+    <profiles>
+        <!--
+            JavaFX 界面模块仅在 JDK 17+ 环境构建:
+            - JavaFX 21 与 release 17 字节码要求 JDK 17+;
+            - JDK 8/11 下默认跳过该模块, 其余模块仍可用 JDK 8 完整构建;
+            - 需要 JavaFX 版时请使用 JDK 17 或 21 构建 (或 -Pjavafx)。
+        -->
+        <profile>
+            <id>javafx</id>
+            <activation>
+                <jdk>[17,)</jdk>
+            </activation>
+            <modules>
+                <module>jcurl-javafx</module>
+            </modules>
+        </profile>
+    </profiles>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

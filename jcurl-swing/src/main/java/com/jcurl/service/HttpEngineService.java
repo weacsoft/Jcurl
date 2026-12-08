@@ -310,7 +310,7 @@ public class HttpEngineService {
                 });
 
         // 执行请求
-        long start = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         Call myCall = perCallClient.newCall(request);
         // 取消功能只登记本引擎手动发起的调用: 并发调用 (如负载测试多 VU) 不互相
         // 覆盖 currentCall, cancelCurrentRequest 始终作用于最近登记的那个调用;
@@ -319,7 +319,7 @@ public class HttpEngineService {
             currentCall = myCall;
         }
         try (Response okResponse = myCall.execute()) {
-            response.setResponseTime(System.currentTimeMillis() - start);
+            response.setResponseTime((System.nanoTime() - startNanos) / 1_000_000L);
             response.setStatusCode(okResponse.code());
             response.setStatusText(okResponse.message());
             response.setProtocolVersion(okResponse.protocol().toString());
@@ -362,7 +362,7 @@ public class HttpEngineService {
         } catch (IOException e) {
             response.setStatusCode(0);
             response.setErrorMessage("网络错误: " + e.getMessage());
-            response.setResponseTime(System.currentTimeMillis() - start);
+            response.setResponseTime((System.nanoTime() - startNanos) / 1_000_000L);
             response.setDnsTime(timing.dnsTime);
             response.setTcpConnectTime(timing.tcpConnectTime);
             response.setTtfb(timing.ttfb);

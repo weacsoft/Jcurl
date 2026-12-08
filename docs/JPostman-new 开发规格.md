@@ -2,14 +2,14 @@
 
 > 本文档最初于 2026-07 以 "JPostman-new" 之名编写;2026-11 项目更名为 Jcurl 并完成架构调整,本文档已同步更新为实际实现。
 
-本文档供 Jcurl 的 JavaFX 界面版(模块 `jcurl-javafx`)开发者使用。Jcurl 另有 Swing 界面版(模块 `jcurl-swing`,兼容 Windows 7 / JDK 8)。JavaFX 版采用 JavaFX 21.0.2 + JDK 21,提供更现代的交互体验(多选项卡、拖拽排序、CSS 主题等);核心 HTTP 引擎、存储与插件逻辑由 `jcurl-core` 模块提供,JavaFX 层只负责界面,避免重复实现核心逻辑。
+本文档供 Jcurl 的 JavaFX 界面版(模块 `jcurl-javafx`)开发者使用。Jcurl 另有 Swing 界面版(模块 `jcurl-swing`,兼容 Windows 7 / JDK 8)。JavaFX 版采用 JavaFX 21.0.2 + JDK 17+,提供更现代的交互体验(多选项卡、拖拽排序、CSS 主题等);核心 HTTP 引擎、存储与插件逻辑由 `jcurl-core` 模块提供,JavaFX 层只负责界面,避免重复实现核心逻辑。
 
 ## 1. 项目定位
 
 | 维度 | Swing 版 (jcurl-swing) | JavaFX 版 (jcurl-javafx) |
 |------|------------------------|--------------------------|
 | 界面技术 | Swing + FlatLaf 3.8 | JavaFX 21.0.2 |
-| JDK | JDK 8(目标字节码) | JDK 21(`--release 21`) |
+| JDK | JDK 8(目标字节码) | JDK 17(`--release 17`) |
 | 目标系统 | Windows 7 / Server 2012+ | Windows 10/11 / Linux / macOS |
 | 容器 | 无(Spring 已移除,`AppContext` 手动装配) | 无(Spring 已移除,`AppContext` + `JavaFxAppContext` 手动装配) |
 | 核心逻辑 | 自带 `service/`、`model/` 副本(JDK 8 兼容) | 依赖 `jcurl-core` 模块 |
@@ -41,7 +41,7 @@ JCurl/(Git 仓库根目录,D:\0code\Java\JCurl)
 │       ├── JcurlApplication.java  config/AppContext.java
 │       ├── model/  service/(含自有 HttpEngineService 副本)  store/  plugin/  util/
 │       └── ui/                 (frame/MainFrame + panel/ + dialog/ 含 NetToolsDialog)
-├── jcurl-javafx/             (JavaFX 界面, JavaFX 21.0.2 / JDK 21, 无 Spring) ← 本文档主体
+├── jcurl-javafx/             (JavaFX 界面, JavaFX 21.0.2 / JDK 17+, 无 Spring) ← 本文档主体
 │   └── src/main/java/com/jcurl/
 │       ├── JcurlApplication.java   Launcher.java   javafx/JavaFxAppContext.java
 │       └── ui/                   (MainView / RequestBuilderView / ResponseView /
@@ -680,13 +680,13 @@ mvn -pl jcurl-swing -am package
 # 运行: java -jar jcurl-swing-0.1.1.jar (JRE 8+)
 ```
 
-### 7.2 Win11 版(JavaFX, JDK 21)
+### 7.2 Win11 版(JavaFX, JDK 17+)
 
 ```bash
-# 注: 本模块 --release 21, 需用 JDK 21 构建; 产物为 Java 21 字节码
+# 注: 本模块 --release 17, 需用 JDK 17+ 构建; 产物为 Java 17 字节码
 mvn -pl jcurl-javafx -am package
 # 产物: jcurl-javafx/target/jcurl-javafx-0.1.1.jar
-# 运行: java -jar jcurl-javafx-0.1.1.jar (JDK 21+)
+# 运行: java -jar jcurl-javafx-0.1.1.jar (JDK 17+)
 ```
 
 ### 7.3 CLI(jcurl-core)
@@ -704,7 +704,7 @@ mvn -pl jcurl-core -am package -DskipTests
 1. `jcurl-plugin-api` — 抽出的共享插件 API(JDK 8, 含请求 DTO / 网络工具)
 2. `jcurl-core` — 核心后端 + curl 兼容 CLI(无 Spring, AppContext 手动装配, 目标字节码 JDK 8)
 3. `jcurl-swing` — Swing 界面, 保留独立 `service/`/`model/` 副本(JDK 8 / Win7 兼容, 纯手动装配, 无 Spring)
-4. `jcurl-javafx` — JavaFX 界面, 依赖 `jcurl-core`(JavaFX 21.0.2 / JDK 21, 无 Spring)
+4. `jcurl-javafx` — JavaFX 界面, 依赖 `jcurl-core`(JavaFX 21.0.2 / JDK 17+, 无 Spring)
 5. `jcurl-plugin-demo` — 示例 JAR 插件
 
 说明: 早期规划设想两个 UI 共享同一个 `jpostman-core` + `jpostman-app` 启动器 + Profile 切换。实际落地时, `jcurl-swing` 保留一份独立的 `service/`/`model/` 代码副本, 不依赖 `jcurl-core`;两个 UI 的共享部分收敛到 `jcurl-plugin-api`(请求 DTO / 插件 API / 网络工具)。因此没有 `jpostman-app` 聚合启动器, 也没有 Profile。

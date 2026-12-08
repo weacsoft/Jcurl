@@ -1,8 +1,10 @@
 package com.jcurl.ui;
 
 import com.jcurl.plugin.net.DnsLookup;
+import com.jcurl.plugin.net.IcmpPing;
 import com.jcurl.plugin.net.TcpPing;
 import com.jcurl.plugin.net.TelnetClient;
+import com.jcurl.plugin.net.Traceroute;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -10,6 +12,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListView;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TableColumn;
@@ -54,9 +57,12 @@ public class NetworkToolsView {
 
     // ===== DNS 查询 =====
     private TextField dnsHostField;
+    private TextField dnsServerField;
     private Button dnsQueryButton;
     private Label dnsStatusLabel;
     private final ObservableList<DnsRow> dnsData = FXCollections.observableArrayList();
+    private final ObservableList<String> dnsServers = FXCollections.observableArrayList();
+    private ListView<String> dnsServerList;
 
     // ===== TCP 探测 =====
     private TextField tcpHostField;
@@ -64,6 +70,18 @@ public class NetworkToolsView {
     private TextField tcpTimeoutField;
     private Button tcpPingButton;
     private TextArea tcpResultArea;
+
+    // ===== Ping =====
+    private TextField pingHostField;
+    private TextField pingCountField;
+    private Button pingButton;
+    private TextArea pingResultArea;
+
+    // ===== 路由追踪 =====
+    private TextField traceHostField;
+    private TextField traceHopField;
+    private Button traceButton;
+    private TextArea traceResultArea;
 
     // ===== Telnet =====
     private TextField telnetHostField;
@@ -120,7 +138,13 @@ public class NetworkToolsView {
         Tab telnetTab = new Tab("Telnet");
         telnetTab.setContent(buildTelnetTab());
 
-        root.getTabs().addAll(dnsTab, tcpTab, telnetTab);
+        Tab pingTab = new Tab("Ping");
+        pingTab.setContent(buildPingTab());
+
+        Tab traceTab = new Tab("路由追踪");
+        traceTab.setContent(buildTraceTab());
+
+        root.getTabs().addAll(dnsTab, tcpTab, telnetTab, pingTab, traceTab);
     }
 
     // ==================== DNS 查询 ====================
@@ -138,28 +162,63 @@ public class NetworkToolsView {
         dnsStatusLabel = new Label("");
         dnsStatusLabel.getStyleClass().add("net-status");
 
+        // DNS 服务器列表: 支持指定多个提供商, 结果按列表逐一输出
+        HBar serverBar = new HBar();
+        dnsServerField = new TextField();
+        dnsServerField.setPromptText("DNS 服务器地址, 如 8.8.8.8");
+        dnsServerField.setPrefColumnCount(18);
+        dnsServerList = new ListView<>(dnsServers);
+        dnsServerList.setPrefHeight(80);
+        dnsServerList.setPlaceholder(new Label("未指定服务器时使用系统默认 DNS"));
+        dnsServers.addAll("8.8.8.8", "1.1.1.1", "223.5.5.5");
+        Button addServerButton = new Button("添加");
+        addServerButton.setOnAction(e -> {
+            String s = trimToEmpty(dnsServerField.getText());
+            if (!s.isEmpty() && !dnsServers.contains(s)) {
+                dnsServers.add(s);
+            }
+            dnsServerField.clear();
+        });
+        dnsServerField.setOnAction(e -> addServerButton.fire());
+        Button removeServerButton = new Button("移除选中");
+        removeServerButton.setOnAction(e -> {
+            int idx = dnsServerList.getSelectionModel().getSelectedIndex();
+            if (idx >= 0) {
+                dnsServers.remove(idx);
+            }
+        });
+        serverBar.getChildren().addAll(new Label("DNS 服务器:"), dnsServerField, addServerButton, removeServerButton);
+
         TableView<DnsRow> table = new TableView<>(dnsData);
         table.setEditable(false);
         table.setPlaceholder(new Label("尚无查询结果"));
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
 
+        TableColumn<DnsRow, String> serverCol = new TableColumn<>("DNS 服务器");
+        serverCol.setCellValueFactory(p -> p.getValue().serverProperty());
+        serverCol.setPrefWidth(140);
+
         TableColumn<DnsRow, String> canonicalCol = new TableColumn<>("规范名");
         canonicalCol.setCellValueFactory(p -> p.getValue().canonicalProperty());
-        canonicalCol.setPrefWidth(240);
+        canonicalCol.setPrefWidth(200);
 
         TableColumn<DnsRow, String> addressCol = new TableColumn<>("地址");
         addressCol.setCellValueFactory(p -> p.getValue().addressProperty());
-        addressCol.setPrefWidth(220);
+        addressCol.setPrefWidth(200);
 
         TableColumn<DnsRow, String> familyCol = new TableColumn<>("地址族");
         familyCol.setCellValueFactory(p -> p.getValue().familyProperty());
-        familyCol.setPrefWidth(90);
+        familyCol.setPrefWidth(80);
 
-        table.getColumns().addAll(canonicalCol, addressCol, familyCol);
+        TableColumn<DnsRow, String> elapsedCol = new TableColumn<>("耗时(ms)");
+        elapsedCol.setCellValueFactory(p -> p.getValue().elapsedProperty());
+        elapsedCol.setPrefWidth(80);
+
+        table.getColumns().addAll(serverCol, canonicalCol, addressCol, familyCol, elapsedCol);
         VBox.setVgrow(table, Priority.ALWAYS);
 
         bar.getChildren().addAll(new Label("主机名:"), dnsHostField, dnsQueryButton);
-        container.getChildren().addAll(bar, dnsStatusLabel, table);
+        container.getChildren().addAll(bar, serverBar, dnsServerList, dnsStatusLabel, table);
         return container;
     }
 
@@ -171,16 +230,36 @@ public class NetworkToolsView {
         }
         dnsQueryButton.setDisable(true);
         dnsStatusLabel.setText("正在解析 " + host + " ...");
+        final List<String> servers = new java.util.ArrayList<>(dnsServers);
         ioExecutor.submit(() -> {
             try {
-                List<DnsLookup.DnsRecord> records = DnsLookup.resolve(host);
-                runLater(() -> {
-                    dnsData.clear();
-                    for (DnsLookup.DnsRecord r : records) {
-                        dnsData.add(new DnsRow(host, r.getAddress(), r.family()));
-                    }
-                    dnsStatusLabel.setText("解析成功, 共 " + records.size() + " 条记录");
-                });
+                dnsData.clear();
+                if (servers.isEmpty()) {
+                    // 未指定服务器: 使用系统默认解析
+                    List<DnsLookup.DnsRecord> records = DnsLookup.resolve(host);
+                    runLater(() -> {
+                        for (DnsLookup.DnsRecord r : records) {
+                            dnsData.add(new DnsRow("系统默认", host, r.getAddress(), r.family(), ""));
+                        }
+                        dnsStatusLabel.setText("解析成功, 共 " + records.size() + " 条记录");
+                    });
+                } else {
+                    List<DnsLookup.ServerResult> results = DnsLookup.resolveViaServers(host, servers, 3000);
+                    runLater(() -> {
+                        for (DnsLookup.ServerResult result : results) {
+                            if (result.isSuccess()) {
+                                for (DnsLookup.DnsRecord r : result.getRecords()) {
+                                    dnsData.add(new DnsRow(result.getServer(), host, r.getAddress(),
+                                            r.family(), String.valueOf(result.getElapsedMs())));
+                                }
+                            } else {
+                                dnsData.add(new DnsRow(result.getServer(), host, "失败: " + result.getError(),
+                                        "-", String.valueOf(result.getElapsedMs())));
+                            }
+                        }
+                        dnsStatusLabel.setText("查询完成, 共 " + results.size() + " 个服务器");
+                    });
+                }
             } catch (UnknownHostException e) {
                 runLater(() -> {
                     dnsData.clear();
@@ -192,6 +271,120 @@ public class NetworkToolsView {
             } finally {
                 runLater(() -> dnsQueryButton.setDisable(false));
             }
+        });
+    }
+
+    // ==================== Ping ====================
+
+    private VBox buildPingTab() {
+        VBox container = new VBox(8);
+        container.setPadding(new Insets(10));
+
+        HBar bar = new HBar();
+        pingHostField = new TextField();
+        pingHostField.setPromptText("主机名或 IP, 如 example.com");
+        pingHostField.setPrefColumnCount(24);
+        pingCountField = new TextField("4");
+        pingCountField.setPrefColumnCount(5);
+        pingButton = new Button("Ping");
+        pingButton.setOnAction(e -> runPing());
+
+        pingResultArea = new TextArea();
+        pingResultArea.setEditable(false);
+        pingResultArea.setWrapText(true);
+        pingResultArea.setPromptText("Ping 结果将显示在此处");
+        pingResultArea.setStyle("-fx-font-family: 'Consolas, monospace';");
+        VBox.setVgrow(pingResultArea, Priority.ALWAYS);
+
+        bar.getChildren().addAll(new Label("主机:"), pingHostField,
+                new Label("次数:"), pingCountField, pingButton);
+        container.getChildren().addAll(bar, pingResultArea);
+        return container;
+    }
+
+    private void runPing() {
+        String host = trimToEmpty(pingHostField.getText());
+        if (host.isEmpty()) {
+            pingResultArea.setText("请输入主机");
+            return;
+        }
+        int count;
+        try {
+            count = Integer.parseInt(trimToEmpty(pingCountField.getText()));
+        } catch (NumberFormatException e) {
+            pingResultArea.setText("次数格式无效: 请输入 1–100 的整数");
+            return;
+        }
+        if (count < 1 || count > 100) {
+            pingResultArea.setText("次数必须为 1–100 的整数");
+            return;
+        }
+        pingButton.setDisable(true);
+        pingResultArea.setText("正在 Ping " + host + " (" + count + " 次) ...");
+        ioExecutor.submit(() -> {
+            IcmpPing.PingSummary summary = IcmpPing.ping(host, count, 3000);
+            runLater(() -> pingResultArea.setText(summary.toString()));
+            runLater(() -> pingButton.setDisable(false));
+        });
+    }
+
+    // ==================== 路由追踪 ====================
+
+    private VBox buildTraceTab() {
+        VBox container = new VBox(8);
+        container.setPadding(new Insets(10));
+
+        HBar bar = new HBar();
+        traceHostField = new TextField();
+        traceHostField.setPromptText("主机名或 IP, 如 example.com");
+        traceHostField.setPrefColumnCount(24);
+        traceHopField = new TextField("30");
+        traceHopField.setPrefColumnCount(5);
+        traceButton = new Button("追踪");
+        traceButton.setOnAction(e -> runTrace());
+
+        traceResultArea = new TextArea();
+        traceResultArea.setEditable(false);
+        traceResultArea.setWrapText(true);
+        traceResultArea.setPromptText("路由追踪结果将显示在此处");
+        traceResultArea.setStyle("-fx-font-family: 'Consolas, monospace';");
+        VBox.setVgrow(traceResultArea, Priority.ALWAYS);
+
+        bar.getChildren().addAll(new Label("主机:"), traceHostField,
+                new Label("最大跳数:"), traceHopField, traceButton);
+        container.getChildren().addAll(bar, traceResultArea);
+        return container;
+    }
+
+    private void runTrace() {
+        String host = trimToEmpty(traceHostField.getText());
+        if (host.isEmpty()) {
+            traceResultArea.setText("请输入主机");
+            return;
+        }
+        int maxHops;
+        try {
+            maxHops = Integer.parseInt(trimToEmpty(traceHopField.getText()));
+        } catch (NumberFormatException e) {
+            traceResultArea.setText("最大跳数格式无效: 请输入 1–64 的整数");
+            return;
+        }
+        if (maxHops < 1 || maxHops > 64) {
+            traceResultArea.setText("最大跳数必须为 1–64 的整数");
+            return;
+        }
+        traceButton.setDisable(true);
+        traceResultArea.setText("正在追踪到 " + host + " 的路由 ...");
+        ioExecutor.submit(() -> {
+            List<Traceroute.HopResult> hops = Traceroute.trace(host, maxHops, 3000);
+            StringBuilder sb = new StringBuilder();
+            sb.append("追踪到 ").append(host).append(" 的路由 (最多 ").append(maxHops).append(" 跳):\n");
+            for (Traceroute.HopResult hop : hops) {
+                sb.append(hop.toString()).append('\n');
+            }
+            final String text = sb.toString();
+            runLater(() -> traceResultArea.setText(text));
+            runLater(() -> traceButton.setDisable(false));
         });
     }
 
@@ -482,22 +675,30 @@ public class NetworkToolsView {
      * DNS 查询结果行。
      */
     public static class DnsRow {
+        private final javafx.beans.property.SimpleStringProperty server =
+                new javafx.beans.property.SimpleStringProperty("");
         private final javafx.beans.property.SimpleStringProperty canonical =
                 new javafx.beans.property.SimpleStringProperty("");
         private final javafx.beans.property.SimpleStringProperty address =
                 new javafx.beans.property.SimpleStringProperty("");
         private final javafx.beans.property.SimpleStringProperty family =
                 new javafx.beans.property.SimpleStringProperty("");
+        private final javafx.beans.property.SimpleStringProperty elapsed =
+                new javafx.beans.property.SimpleStringProperty("");
 
-        public DnsRow(String canonical, String address, String family) {
+        public DnsRow(String server, String canonical, String address, String family, String elapsed) {
+            this.server.set(server);
             this.canonical.set(canonical);
             this.address.set(address);
             this.family.set(family);
+            this.elapsed.set(elapsed);
         }
 
+        public javafx.beans.property.SimpleStringProperty serverProperty() { return server; }
         public javafx.beans.property.SimpleStringProperty canonicalProperty() { return canonical; }
         public javafx.beans.property.SimpleStringProperty addressProperty() { return address; }
         public javafx.beans.property.SimpleStringProperty familyProperty() { return family; }
+        public javafx.beans.property.SimpleStringProperty elapsedProperty() { return elapsed; }
     }
 
     /**

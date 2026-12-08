@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul 2>&1
 REM Jcurl (JavaFX) launcher
-REM Requires JDK 21+ (jcurl-javafx 代码以 release 21 编译; JavaFX 21.0.2 本身仅需 JDK 17+)
+REM Requires JDK 17+ (jcurl-javafx 代码以 release 17 编译; JavaFX 21.0.2 本身仅需 JDK 17+)
 
 if "%JAVA_HOME%"=="" (
     echo [ERROR] JAVA_HOME is not set.

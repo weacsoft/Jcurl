@@ -33,7 +33,7 @@ Jcurl(Swing 模块)是一款基于 Java 的轻量级、纯本地、低内存占�
 
 ## 三、项目结构
 
-> 下表为 `jcurl-swing` 模块的源码树(JDK 8 / Win7 兼容)。整个 Jcurl 为多模块 Maven 工程,另含 `jcurl-core`(核心后端 + curl 兼容 CLI,JDK 8,无 Spring)、`jcurl-javafx`(JavaFX 21 / JDK 21)、`jcurl-plugin-api`(JDK 8 共享插件 API)、`jcurl-plugin-demo`(示例 JAR 插件)。
+> 下表为 `jcurl-swing` 模块的源码树(JDK 8 / Win7 兼容)。整个 Jcurl 为多模块 Maven 工程,另含 `jcurl-core`(核心后端 + curl 兼容 CLI,JDK 8,无 Spring)、`jcurl-javafx`(JavaFX 21 / JDK 17+)、`jcurl-plugin-api`(JDK 8 共享插件 API)、`jcurl-plugin-demo`(示例 JAR 插件)。
 
 ```
 D:\0code\Java\JCurl\
@@ -56,7 +56,7 @@ D:\0code\Java\JCurl\
 │       ├── service/                           # HttpEngineService / CookieService / VariableResolver 等
 │       ├── plugin/                            # PluginManager / JavaSourceCompiler
 │       └── store/                             # JSON 文件存储层
-├── jcurl-javafx/                              # 现代 GUI (JavaFX 21, JDK 21)
+├── jcurl-javafx/                              # 现代 GUI (JavaFX 21, JDK 17+)
 │   └── src/main/java/com/jcurl/
 │       ├── JcurlApplication.java
 │       └── ui/                                # MainView / RequestBuilderView / NetworkToolsView 等
@@ -341,5 +341,5 @@ cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am package
 # 检查编译错误
 cd D:\0code\Java\JCurl; mvn -pl jcurl-swing -am compile 2>&1 | Select-String "ERROR"
 
-# 注: 构建 jcurl-javafx 模块需 JDK 21(该模块 --release 21),其余模块目标字节码为 JDK 8,用 JDK 21 构建即可
+# 注: jcurl-javafx 模块目标字节码为 JDK 17(--release 17),需 JDK 17+ 构建;其余模块目标字节码为 JDK 8,用 JDK 8 即可完整构建(JDK 8/11 下工程自动跳过 javafx 模块)
 ```

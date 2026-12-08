@@ -72,29 +72,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入简单 GET 请求集合")
         void importSimpleGetCollection() throws Exception {
-            String json = """
-                {
-                  "info": {
-                    "name": "测试集合",
-                    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
-                  },
-                  "item": [
-                    {
-                      "name": "获取用户列表",
-                      "request": {
-                        "method": "GET",
-                        "url": {
-                          "raw": "https://api.example.com/users",
-                          "query": [
-                            {"key": "page", "value": "1"},
-                            {"key": "size", "value": "20", "disabled": true}
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-                """;
+            String json = "                {\n" + "                  \"info\": {\n" + "                    \"name\": \"测试集合\",\n" + "                    \"schema\": \"https://schema.getpostman.com/json/collection/v2.1.0/collection.json\"\n" + "                  },\n" + "                  \"item\": [\n" + "                    {\n" + "                      \"name\": \"获取用户列表\",\n" + "                      \"request\": {\n" + "                        \"method\": \"GET\",\n" + "                        \"url\": {\n" + "                          \"raw\": \"https://api.example.com/users\",\n" + "                          \"query\": [\n" + "                            {\"key\": \"page\", \"value\": \"1\"},\n" + "                            {\"key\": \"size\", \"value\": \"20\", \"disabled\": true}\n" + "                          ]\n" + "                        }\n" + "                      }\n" + "                    }\n" + "                  ]\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
 
@@ -116,37 +95,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带文件夹嵌套的集合")
         void importNestedFolderCollection() throws Exception {
-            String json = """
-                {
-                  "info": {"name": "嵌套集合"},
-                  "item": [
-                    {
-                      "name": "用户管理",
-                      "item": [
-                        {
-                          "name": "创建用户",
-                          "request": {
-                            "method": "POST",
-                            "url": "https://api.example.com/users"
-                          }
-                        },
-                        {
-                          "name": "子文件夹",
-                          "item": [
-                            {
-                              "name": "删除用户",
-                              "request": {
-                                "method": "DELETE",
-                                "url": {"raw": "https://api.example.com/users/1"}
-                              }
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-                """;
+            String json = "                {\n" + "                  \"info\": {\"name\": \"嵌套集合\"},\n" + "                  \"item\": [\n" + "                    {\n" + "                      \"name\": \"用户管理\",\n" + "                      \"item\": [\n" + "                        {\n" + "                          \"name\": \"创建用户\",\n" + "                          \"request\": {\n" + "                            \"method\": \"POST\",\n" + "                            \"url\": \"https://api.example.com/users\"\n" + "                          }\n" + "                        },\n" + "                        {\n" + "                          \"name\": \"子文件夹\",\n" + "                          \"item\": [\n" + "                            {\n" + "                              \"name\": \"删除用户\",\n" + "                              \"request\": {\n" + "                                \"method\": \"DELETE\",\n" + "                                \"url\": {\"raw\": \"https://api.example.com/users/1\"}\n" + "                              }\n" + "                            }\n" + "                          ]\n" + "                        }\n" + "                      ]\n" + "                    }\n" + "                  ]\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
 
@@ -171,25 +121,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带 raw JSON body 的请求")
         void importRawJsonBody() throws Exception {
-            String json = """
-                {
-                  "info": {"name": "Body 集合"},
-                  "item": [
-                    {
-                      "name": "POST JSON",
-                      "request": {
-                        "method": "POST",
-                        "url": "https://api.example.com/data",
-                        "body": {
-                          "mode": "raw",
-                          "raw": "{\\"key\\": \\"value\\"}",
-                          "options": {"raw": {"language": "json"}}
-                        }
-                      }
-                    }
-                  ]
-                }
-                """;
+            String json = "                {\n" + "                  \"info\": {\"name\": \"Body 集合\"},\n" + "                  \"item\": [\n" + "                    {\n" + "                      \"name\": \"POST JSON\",\n" + "                      \"request\": {\n" + "                        \"method\": \"POST\",\n" + "                        \"url\": \"https://api.example.com/data\",\n" + "                        \"body\": {\n" + "                          \"mode\": \"raw\",\n" + "                          \"raw\": \"{\\\"key\\\": \\\"value\\\"}\"," + "                          \"options\": {\"raw\": {\"language\": \"json\"}}\n" + "                        }\n" + "                      }\n" + "                    }\n" + "                  ]\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
             RequestNode req = (RequestNode) collection.getItems().get(0);
@@ -202,27 +135,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带 form-data body 的请求")
         void importFormDataBody() throws Exception {
-            String json = """
-                {
-                  "info": {"name": "Form 集合"},
-                  "item": [
-                    {
-                      "name": "上传文件",
-                      "request": {
-                        "method": "POST",
-                        "url": "https://api.example.com/upload",
-                        "body": {
-                          "mode": "formdata",
-                          "formdata": [
-                            {"key": "name", "value": "test", "type": "text"},
-                            {"key": "file", "type": "file", "src": "/tmp/test.txt"}
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-                """;
+            String json = "                {\n" + "                  \"info\": {\"name\": \"Form 集合\"},\n" + "                  \"item\": [\n" + "                    {\n" + "                      \"name\": \"上传文件\",\n" + "                      \"request\": {\n" + "                        \"method\": \"POST\",\n" + "                        \"url\": \"https://api.example.com/upload\",\n" + "                        \"body\": {\n" + "                          \"mode\": \"formdata\",\n" + "                          \"formdata\": [\n" + "                            {\"key\": \"name\", \"value\": \"test\", \"type\": \"text\"},\n" + "                            {\"key\": \"file\", \"type\": \"file\", \"src\": \"/tmp/test.txt\"}\n" + "                          ]\n" + "                        }\n" + "                      }\n" + "                    }\n" + "                  ]\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
             RequestNode req = (RequestNode) collection.getItems().get(0);
@@ -239,26 +153,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带 Bearer Token 认证的请求")
         void importBearerAuth() throws Exception {
-            String json = """
-                {
-                  "info": {"name": "Auth 集合"},
-                  "item": [
-                    {
-                      "name": "Bearer 请求",
-                      "request": {
-                        "method": "GET",
-                        "url": "https://api.example.com/secure",
-                        "auth": {
-                          "type": "bearer",
-                          "bearer": [
-                            {"key": "token", "value": "my-secret-token"}
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-                """;
+            String json = "                {\n" + "                  \"info\": {\"name\": \"Auth 集合\"},\n" + "                  \"item\": [\n" + "                    {\n" + "                      \"name\": \"Bearer 请求\",\n" + "                      \"request\": {\n" + "                        \"method\": \"GET\",\n" + "                        \"url\": \"https://api.example.com/secure\",\n" + "                        \"auth\": {\n" + "                          \"type\": \"bearer\",\n" + "                          \"bearer\": [\n" + "                            {\"key\": \"token\", \"value\": \"my-secret-token\"}\n" + "                          ]\n" + "                        }\n" + "                      }\n" + "                    }\n" + "                  ]\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
             RequestNode req = (RequestNode) collection.getItems().get(0);
@@ -270,27 +166,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带 Basic Auth 的请求")
         void importBasicAuth() throws Exception {
-            String json = """
-                {
-                  "info": {"name": "Basic Auth 集合"},
-                  "item": [
-                    {
-                      "name": "Basic 请求",
-                      "request": {
-                        "method": "GET",
-                        "url": "https://api.example.com/basic",
-                        "auth": {
-                          "type": "basic",
-                          "basic": [
-                            {"key": "username", "value": "admin"},
-                            {"key": "password", "value": "pass123"}
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-                """;
+            String json = "                {\n" + "                  \"info\": {\"name\": \"Basic Auth 集合\"},\n" + "                  \"item\": [\n" + "                    {\n" + "                      \"name\": \"Basic 请求\",\n" + "                      \"request\": {\n" + "                        \"method\": \"GET\",\n" + "                        \"url\": \"https://api.example.com/basic\",\n" + "                        \"auth\": {\n" + "                          \"type\": \"basic\",\n" + "                          \"basic\": [\n" + "                            {\"key\": \"username\", \"value\": \"admin\"},\n" + "                            {\"key\": \"password\", \"value\": \"pass123\"}\n" + "                          ]\n" + "                        }\n" + "                      }\n" + "                    }\n" + "                  ]\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
             RequestNode req = (RequestNode) collection.getItems().get(0);
@@ -303,16 +180,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带集合变量的集合")
         void importCollectionVariables() throws Exception {
-            String json = """
-                {
-                  "info": {"name": "变量集合"},
-                  "variable": [
-                    {"key": "baseUrl", "value": "https://api.example.com"},
-                    {"key": "token", "value": "abc123"}
-                  ],
-                  "item": []
-                }
-                """;
+            String json = "                {\n" + "                  \"info\": {\"name\": \"变量集合\"},\n" + "                  \"variable\": [\n" + "                    {\"key\": \"baseUrl\", \"value\": \"https://api.example.com\"},\n" + "                    {\"key\": \"token\", \"value\": \"abc123\"}\n" + "                  ],\n" + "                  \"item\": []\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
 
@@ -324,19 +193,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带包装格式的集合(collection 外层包装)")
         void importWrappedCollection() throws Exception {
-            String json = """
-                {
-                  "collection": {
-                    "info": {"name": "包装集合"},
-                    "item": [
-                      {
-                        "name": "请求1",
-                        "request": {"method": "GET", "url": "https://example.com"}
-                      }
-                    ]
-                  }
-                }
-                """;
+            String json = "                {\n" + "                  \"collection\": {\n" + "                    \"info\": {\"name\": \"包装集合\"},\n" + "                    \"item\": [\n" + "                      {\n" + "                        \"name\": \"请求1\",\n" + "                        \"request\": {\"method\": \"GET\", \"url\": \"https://example.com\"}\n" + "                      }\n" + "                    ]\n" + "                  }\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
             assertEquals("包装集合", collection.getName());
@@ -346,24 +204,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带 Headers 的请求")
         void importHeaders() throws Exception {
-            String json = """
-                {
-                  "info": {"name": "Headers 集合"},
-                  "item": [
-                    {
-                      "name": "带 Headers",
-                      "request": {
-                        "method": "GET",
-                        "url": "https://api.example.com",
-                        "header": [
-                          {"key": "Accept", "value": "application/json"},
-                          {"key": "X-Custom", "value": "test", "disabled": true}
-                        ]
-                      }
-                    }
-                  ]
-                }
-                """;
+            String json = "                {\n" + "                  \"info\": {\"name\": \"Headers 集合\"},\n" + "                  \"item\": [\n" + "                    {\n" + "                      \"name\": \"带 Headers\",\n" + "                      \"request\": {\n" + "                        \"method\": \"GET\",\n" + "                        \"url\": \"https://api.example.com\",\n" + "                        \"header\": [\n" + "                          {\"key\": \"Accept\", \"value\": \"application/json\"},\n" + "                          {\"key\": \"X-Custom\", \"value\": \"test\", \"disabled\": true}\n" + "                        ]\n" + "                      }\n" + "                    }\n" + "                  ]\n" + "                }\n" + ""
+;
 
             Collection collection = track(importExportService.importPostmanV21(json));
             RequestNode req = (RequestNode) collection.getItems().get(0);
@@ -385,37 +227,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入基本 OpenAPI 3.0 文档(按 tag 分组)")
         void importBasicOpenApi() throws Exception {
-            String json = """
-                {
-                  "openapi": "3.0.0",
-                  "info": {"title": "示例 API", "version": "1.0.0"},
-                  "servers": [{"url": "https://api.example.com/v1"}],
-                  "paths": {
-                    "/users": {
-                      "get": {
-                        "summary": "获取用户列表",
-                        "tags": ["用户"],
-                        "parameters": [
-                          {"name": "page", "in": "query", "description": "页码"}
-                        ]
-                      },
-                      "post": {
-                        "summary": "创建用户",
-                        "tags": ["用户"],
-                        "requestBody": {
-                          "content": {"application/json": {}}
-                        }
-                      }
-                    },
-                    "/orders": {
-                      "get": {
-                        "summary": "获取订单",
-                        "tags": ["订单"]
-                      }
-                    }
-                  }
-                }
-                """;
+            String json = "                {\n" + "                  \"openapi\": \"3.0.0\",\n" + "                  \"info\": {\"title\": \"示例 API\", \"version\": \"1.0.0\"},\n" + "                  \"servers\": [{\"url\": \"https://api.example.com/v1\"}],\n" + "                  \"paths\": {\n" + "                    \"/users\": {\n" + "                      \"get\": {\n" + "                        \"summary\": \"获取用户列表\",\n" + "                        \"tags\": [\"用户\"],\n" + "                        \"parameters\": [\n" + "                          {\"name\": \"page\", \"in\": \"query\", \"description\": \"页码\"}\n" + "                        ]\n" + "                      },\n" + "                      \"post\": {\n" + "                        \"summary\": \"创建用户\",\n" + "                        \"tags\": [\"用户\"],\n" + "                        \"requestBody\": {\n" + "                          \"content\": {\"application/json\": {}}\n" + "                        }\n" + "                      }\n" + "                    },\n" + "                    \"/orders\": {\n" + "                      \"get\": {\n" + "                        \"summary\": \"获取订单\",\n" + "                        \"tags\": [\"订单\"]\n" + "                      }\n" + "                    }\n" + "                  }\n" + "                }\n" + ""
+;
 
             List<Collection> collections = importExportService.importOpenApi30(json);
             for (Collection c : collections) {
@@ -428,7 +241,7 @@ class ImportExportServiceTest {
             // 找到"用户"集合
             Collection userCol = collections.stream()
                     .filter(c -> c.getName().contains("用户"))
-                    .findFirst().orElseThrow();
+                    .findFirst().orElseThrow(() -> new java.util.NoSuchElementException());
             assertEquals("https://api.example.com/v1", userCol.getBaseUrl());
             assertEquals(2, userCol.getItems().size());
 
@@ -447,26 +260,15 @@ class ImportExportServiceTest {
             // 找到"订单"集合
             Collection orderCol = collections.stream()
                     .filter(c -> c.getName().contains("订单"))
-                    .findFirst().orElseThrow();
+                    .findFirst().orElseThrow(() -> new java.util.NoSuchElementException());
             assertEquals(1, orderCol.getItems().size());
         }
 
         @Test
         @DisplayName("导入无 tag 的 OpenAPI 文档(归入默认)")
         void importNoTagOpenApi() throws Exception {
-            String json = """
-                {
-                  "openapi": "3.0.0",
-                  "info": {"title": "无 Tag API", "version": "1.0.0"},
-                  "paths": {
-                    "/health": {
-                      "get": {
-                        "summary": "健康检查"
-                      }
-                    }
-                  }
-                }
-                """;
+            String json = "                {\n" + "                  \"openapi\": \"3.0.0\",\n" + "                  \"info\": {\"title\": \"无 Tag API\", \"version\": \"1.0.0\"},\n" + "                  \"paths\": {\n" + "                    \"/health\": {\n" + "                      \"get\": {\n" + "                        \"summary\": \"健康检查\"\n" + "                      }\n" + "                    }\n" + "                  }\n" + "                }\n" + ""
+;
 
             List<Collection> collections = importExportService.importOpenApi30(json);
             for (Collection c : collections) {
@@ -481,23 +283,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入带 Header 参数的 OpenAPI 文档")
         void importHeaderParams() throws Exception {
-            String json = """
-                {
-                  "openapi": "3.0.0",
-                  "info": {"title": "Header API", "version": "1.0.0"},
-                  "paths": {
-                    "/data": {
-                      "get": {
-                        "summary": "获取数据",
-                        "tags": ["数据"],
-                        "parameters": [
-                          {"name": "X-API-Key", "in": "header", "description": "API密钥"}
-                        ]
-                      }
-                    }
-                  }
-                }
-                """;
+            String json = "                {\n" + "                  \"openapi\": \"3.0.0\",\n" + "                  \"info\": {\"title\": \"Header API\", \"version\": \"1.0.0\"},\n" + "                  \"paths\": {\n" + "                    \"/data\": {\n" + "                      \"get\": {\n" + "                        \"summary\": \"获取数据\",\n" + "                        \"tags\": [\"数据\"],\n" + "                        \"parameters\": [\n" + "                          {\"name\": \"X-API-Key\", \"in\": \"header\", \"description\": \"API密钥\"}\n" + "                        ]\n" + "                      }\n" + "                    }\n" + "                  }\n" + "                }\n" + ""
+;
 
             List<Collection> collections = importExportService.importOpenApi30(json);
             for (Collection c : collections) {
@@ -512,17 +299,8 @@ class ImportExportServiceTest {
         @Test
         @DisplayName("导入无 servers 的 OpenAPI 文档")
         void importNoServers() throws Exception {
-            String json = """
-                {
-                  "openapi": "3.0.0",
-                  "info": {"title": "No Server API", "version": "1.0.0"},
-                  "paths": {
-                    "/test": {
-                      "get": {"summary": "测试", "tags": ["Test"]}
-                    }
-                  }
-                }
-                """;
+            String json = "                {\n" + "                  \"openapi\": \"3.0.0\",\n" + "                  \"info\": {\"title\": \"No Server API\", \"version\": \"1.0.0\"},\n" + "                  \"paths\": {\n" + "                    \"/test\": {\n" + "                      \"get\": {\"summary\": \"测试\", \"tags\": [\"Test\"]}\n" + "                    }\n" + "                  }\n" + "                }\n" + ""
+;
 
             List<Collection> collections = importExportService.importOpenApi30(json);
             for (Collection c : collections) {

@@ -1,4 +1,5 @@
 package com.jcurl.plugin;
+import com.jcurl.testcompat.FilesCompat;
 
 import com.jcurl.plugin.model.dto.RequestConfig;
 import org.junit.jupiter.api.DisplayName;
@@ -126,22 +127,10 @@ class PluginManagerTest {
             Files.createDirectories(pluginsDir);
 
             // 实际可编译的插件代码
-            String code = """
-                import com.jcurl.plugin.PluginContext;
-                import com.jcurl.plugin.extension.RequestInterceptor;
-                import com.jcurl.plugin.model.dto.RequestConfig;
+            String code = "                import com.jcurl.plugin.PluginContext;\n" + "                import com.jcurl.plugin.extension.RequestInterceptor;\n" + "                import com.jcurl.plugin.model.dto.RequestConfig;\n" + "" + "                public class TestSignPlugin implements RequestInterceptor {\n" + "                    @Override\n" + "                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {\n" + "                        config.getHeaders().add(\n" + "                            new com.jcurl.plugin.model.component.Header(\"X-Sign\", \"signed\"));\n" + "                        return config;\n" + "                    }\n" + "                }\n" + ""
+;
 
-                public class TestSignPlugin implements RequestInterceptor {
-                    @Override
-                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {
-                        config.getHeaders().add(
-                            new com.jcurl.plugin.model.component.Header("X-Sign", "signed"));
-                        return config;
-                    }
-                }
-                """;
-
-            Files.writeString(pluginsDir.resolve("TestSignPlugin.java"), code);
+            FilesCompat.writeString(pluginsDir.resolve("TestSignPlugin.java"), code);
 
             PluginManager manager = new PluginManager(pluginsDir, null);
             manager.loadAll();
@@ -153,12 +142,12 @@ class PluginManagerTest {
             assertTrue(plugin.getExtensionPoints().contains("TestSignPlugin"));
 
             // 验证扩展已注册
-            var interceptors = manager.getRegistry()
+            java.util.List<com.jcurl.plugin.extension.RequestInterceptor> interceptors = manager.getRegistry()
                     .getExtensions(com.jcurl.plugin.extension.RequestInterceptor.class);
             assertEquals(1, interceptors.size());
 
             // 验证拦截器功能
-            var interceptor = interceptors.get(0);
+            com.jcurl.plugin.extension.RequestInterceptor interceptor = interceptors.get(0);
             RequestConfig config = new RequestConfig("GET", "https://example.com");
             interceptor.beforeRequest(config, null);
             assertEquals(1, config.getHeaders().size());
@@ -172,23 +161,10 @@ class PluginManagerTest {
             Path pluginsDir = tempDir.resolve("plugins");
             Files.createDirectories(pluginsDir);
 
-            String code = """
-                import com.jcurl.plugin.JcurlPlugin;
-                import com.jcurl.plugin.PluginContext;
-                import com.jcurl.plugin.extension.ResponseInterceptor;
-                import com.jcurl.plugin.model.dto.RequestConfig;
-                import com.jcurl.plugin.model.dto.ResponseData;
+            String code = "                import com.jcurl.plugin.JcurlPlugin;\n" + "                import com.jcurl.plugin.PluginContext;\n" + "                import com.jcurl.plugin.extension.ResponseInterceptor;\n" + "                import com.jcurl.plugin.model.dto.RequestConfig;\n" + "                import com.jcurl.plugin.model.dto.ResponseData;\n" + "" + "                @JcurlPlugin(name = \"日志插件\", description = \"记录响应日志\", version = \"2.0.0\", author = \"tester\")\n" + "                public class LogPlugin implements ResponseInterceptor {\n" + "                    @Override\n" + "                    public ResponseData afterResponse(ResponseData response, RequestConfig config, PluginContext ctx) {\n" + "                        return response;\n" + "                    }\n" + "                }\n" + ""
+;
 
-                @JcurlPlugin(name = "日志插件", description = "记录响应日志", version = "2.0.0", author = "tester")
-                public class LogPlugin implements ResponseInterceptor {
-                    @Override
-                    public ResponseData afterResponse(ResponseData response, RequestConfig config, PluginContext ctx) {
-                        return response;
-                    }
-                }
-                """;
-
-            Files.writeString(pluginsDir.resolve("LogPlugin.java"), code);
+            FilesCompat.writeString(pluginsDir.resolve("LogPlugin.java"), code);
 
             PluginManager manager = new PluginManager(pluginsDir, null);
             manager.loadAll();
@@ -209,7 +185,7 @@ class PluginManagerTest {
 
             // 故意写有语法错误的代码
             String code = "public class BrokenPlugin { invalid syntax }";
-            Files.writeString(pluginsDir.resolve("BrokenPlugin.java"), code);
+            FilesCompat.writeString(pluginsDir.resolve("BrokenPlugin.java"), code);
 
             PluginManager manager = new PluginManager(pluginsDir, null);
             manager.loadAll();
@@ -226,20 +202,10 @@ class PluginManagerTest {
             Path pluginsDir = tempDir.resolve("plugins");
             Files.createDirectories(pluginsDir);
 
-            String code = """
-                import com.jcurl.plugin.PluginContext;
-                import com.jcurl.plugin.extension.RequestInterceptor;
-                import com.jcurl.plugin.model.dto.RequestConfig;
+            String code = "                import com.jcurl.plugin.PluginContext;\n" + "                import com.jcurl.plugin.extension.RequestInterceptor;\n" + "                import com.jcurl.plugin.model.dto.RequestConfig;\n" + "" + "                public class DisPlugin implements RequestInterceptor {\n" + "                    @Override\n" + "                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {\n" + "                        return config;\n" + "                    }\n" + "                }\n" + ""
+;
 
-                public class DisPlugin implements RequestInterceptor {
-                    @Override
-                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {
-                        return config;
-                    }
-                }
-                """;
-
-            Files.writeString(pluginsDir.resolve("DisPlugin.java"), code);
+            FilesCompat.writeString(pluginsDir.resolve("DisPlugin.java"), code);
 
             PluginManager manager = new PluginManager(pluginsDir, null);
             manager.loadAll();
@@ -262,20 +228,10 @@ class PluginManagerTest {
             Path pluginsDir = tempDir.resolve("plugins");
             Files.createDirectories(pluginsDir);
 
-            String code = """
-                import com.jcurl.plugin.PluginContext;
-                import com.jcurl.plugin.extension.RequestInterceptor;
-                import com.jcurl.plugin.model.dto.RequestConfig;
+            String code = "                import com.jcurl.plugin.PluginContext;\n" + "                import com.jcurl.plugin.extension.RequestInterceptor;\n" + "                import com.jcurl.plugin.model.dto.RequestConfig;\n" + "" + "                public class UnloadPlugin implements RequestInterceptor {\n" + "                    @Override\n" + "                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {\n" + "                        return config;\n" + "                    }\n" + "                }\n" + ""
+;
 
-                public class UnloadPlugin implements RequestInterceptor {
-                    @Override
-                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {
-                        return config;
-                    }
-                }
-                """;
-
-            Files.writeString(pluginsDir.resolve("UnloadPlugin.java"), code);
+            FilesCompat.writeString(pluginsDir.resolve("UnloadPlugin.java"), code);
 
             PluginManager manager = new PluginManager(pluginsDir, null);
             manager.loadAll();
@@ -294,44 +250,22 @@ class PluginManagerTest {
             Path pluginsDir = tempDir.resolve("plugins");
             Files.createDirectories(pluginsDir);
 
-            String code = """
-                import com.jcurl.plugin.PluginContext;
-                import com.jcurl.plugin.extension.RequestInterceptor;
-                import com.jcurl.plugin.model.dto.RequestConfig;
+            String code = "                import com.jcurl.plugin.PluginContext;\n" + "                import com.jcurl.plugin.extension.RequestInterceptor;\n" + "                import com.jcurl.plugin.model.dto.RequestConfig;\n" + "" + "                public class ReloadPlugin implements RequestInterceptor {\n" + "                    @Override\n" + "                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {\n" + "                        return config;\n" + "                    }\n" + "                }\n" + ""
+;
 
-                public class ReloadPlugin implements RequestInterceptor {
-                    @Override
-                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {
-                        return config;
-                    }
-                }
-                """;
-
-            Files.writeString(pluginsDir.resolve("ReloadPlugin.java"), code);
+            FilesCompat.writeString(pluginsDir.resolve("ReloadPlugin.java"), code);
 
             PluginManager manager = new PluginManager(pluginsDir, null);
             manager.loadAll();
 
             // 修改源码后重载
-            String updatedCode = """
-                import com.jcurl.plugin.PluginContext;
-                import com.jcurl.plugin.extension.RequestInterceptor;
-                import com.jcurl.plugin.model.dto.RequestConfig;
-
-                public class ReloadPlugin implements RequestInterceptor {
-                    @Override
-                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {
-                        config.getHeaders().add(
-                            new com.jcurl.plugin.model.component.Header("X-Reload", "true"));
-                        return config;
-                    }
-                }
-                """;
-            Files.writeString(pluginsDir.resolve("ReloadPlugin.java"), updatedCode);
+            String updatedCode = "                import com.jcurl.plugin.PluginContext;\n" + "                import com.jcurl.plugin.extension.RequestInterceptor;\n" + "                import com.jcurl.plugin.model.dto.RequestConfig;\n" + "" + "                public class ReloadPlugin implements RequestInterceptor {\n" + "                    @Override\n" + "                    public RequestConfig beforeRequest(RequestConfig config, PluginContext ctx) {\n" + "                        config.getHeaders().add(\n" + "                            new com.jcurl.plugin.model.component.Header(\"X-Reload\", \"true\"));\n" + "                        return config;\n" + "                    }\n" + "                }\n" + ""
+;
+            FilesCompat.writeString(pluginsDir.resolve("ReloadPlugin.java"), updatedCode);
 
             manager.reloadPlugin("ReloadPlugin");
 
-            var interceptors = manager.getRegistry()
+            java.util.List<com.jcurl.plugin.extension.RequestInterceptor> interceptors = manager.getRegistry()
                     .getExtensions(com.jcurl.plugin.extension.RequestInterceptor.class);
             assertEquals(1, interceptors.size());
 

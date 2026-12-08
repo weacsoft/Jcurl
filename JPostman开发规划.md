@@ -3,7 +3,7 @@
 > 本文档记录 Jcurl 前身(JPostman)的原始开发规划。2026-11 依赖升级与 bug 修复后,本文中的版本号、技术栈与目录结构均已过时,以仓库 POM 与源码为准。
 > 原始设想:本地 API 调试工具 · Swing / JavaFX 双模块桌面应用 · 集成 jaravel-vendor 热加载插件系统
 > 原始模块定位:Swing 模块 Spring Boot 2.7.18 + JDK 11(--release 8),最低兼容 Windows 7 / Windows Server 2012;JavaFX 模块 Spring Boot 3.5.16 + JDK 21
-> 现状(2026-11 后):全模块已移除 Spring 依赖,由 `AppContext` 手动装配(单例拓扑构造);插件系统为自研实现(类扫描 + 运行时编译,`jcurl-plugin-api` 定义扩展点,不依赖 jaravel-vendor);存储为 JSON 文件(非 SQLite);`jcurl-javafx` 使用 JavaFX 21.0.2 + JDK 21,`jcurl-core` / `jcurl-swing` / `jcurl-plugin-api` 目标字节码 JDK 8。
+> 现状(2026-11 后):全模块已移除 Spring 依赖,由 `AppContext` 手动装配(单例拓扑构造);插件系统为自研实现(类扫描 + 运行时编译,`jcurl-plugin-api` 定义扩展点,不依赖 jaravel-vendor);存储为 JSON 文件(非 SQLite);`jcurl-javafx` 使用 JavaFX 21.0.2 + JDK 17+(目标字节码 17),`jcurl-core` / `jcurl-swing` / `jcurl-plugin-api` 目标字节码 JDK 8。
 
 ---
 

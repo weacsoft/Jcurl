@@ -17,9 +17,8 @@
 
     <properties>
         <java.version>8</java.version>
-        <!-- 主代码编译到 Java 8;测试代码允许用 Java 17 语法(文本块/Map.of 等) -->
+        <!-- 主代码编译到 Java 8; 测试代码同样用 Java 8 语法(保证 JDK 8 下可完整构建) -->
         <maven.compiler.release>8</maven.compiler.release>
-        <maven.compiler.testRelease>17</maven.compiler.testRelease>
         <okhttp.version>4.12.1</okhttp.version>
         <tdigest.version>3.3</tdigest.version>
         <jackson.version>2.15.4</jackson.version>
@@ -136,7 +135,6 @@
                 <artifactId>maven-compiler-plugin</artifactId>
                 <configuration>
                     <release>8</release>
-                    <testRelease>17</testRelease>
                 </configuration>
             </plugin>
             <!-- 可执行 fat jar (BOOT-INF 布局, Java-8 loader)。

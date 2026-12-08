@@ -1,20 +1,24 @@
 package com.jcurl.ui.dialog;
 
 import com.jcurl.plugin.net.DnsLookup;
+import com.jcurl.plugin.net.IcmpPing;
 import com.jcurl.plugin.net.TcpPing;
 import com.jcurl.plugin.net.TelnetClient;
+import com.jcurl.plugin.net.Traceroute;
 import net.miginfocom.swing.MigLayout;
 
+import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.JTextArea;
-import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 import java.awt.Color;
@@ -56,6 +60,8 @@ public class NetToolsDialog extends JDialog {
     private static final int TAB_NSLOOKUP = 0;
     private static final int TAB_TCP_PING = 1;
     private static final int TAB_TELNET = 2;
+    private static final int TAB_ICMP_PING = 3;
+    private static final int TAB_TRACEROUTE = 4;
 
     /** 各标签页的输出区 (与 tabbedPane 的标签一一对应) */
     private final List<JTextArea> tabOutputs = new ArrayList<>();
@@ -77,6 +83,8 @@ public class NetToolsDialog extends JDialog {
         tabbedPane.addTab("域名解析", createNslookupTab());
         tabbedPane.addTab("TCP 探测", createTcpPingTab());
         tabbedPane.addTab("Telnet 会话", createTelnetTab());
+        tabbedPane.addTab("ICMP Ping", createIcmpPingTab());
+        tabbedPane.addTab("路由追踪", createTracerouteTab());
 
         // fill 使 JTabbedPane 占满整个对话框 (push 在本版本 MigLayout 下不会拉伸组件)
         JPanel root = new JPanel(new MigLayout("insets 10", "[grow, fill]", "[grow, fill]"));
@@ -114,9 +122,44 @@ public class NetToolsDialog extends JDialog {
 
     // ==================== 域名解析 ====================
 
+    /** DNS 提供商列表模型: 支持多服务器逐一查询, 结果按列表输出。 */
+    private final DefaultListModel<String> dnsServerModel = new DefaultListModel<>();
+
     private JPanel createNslookupTab() {
         final JTextField hostField = new JTextField(24);
         hostField.getAccessibleContext().setAccessibleDescription("要解析的主机名或 IP 地址");
+        final JTextField serverField = new JTextField(20);
+        serverField.getAccessibleContext().setAccessibleDescription("DNS 服务器地址, 回车或点击添加加入列表");
+        final JList<String> serverList = new JList<>(dnsServerModel);
+        serverList.getAccessibleContext().setAccessibleDescription("已添加的 DNS 服务器列表");
+        serverList.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        // 预置常用公共 DNS, 便于直接体验多提供商对比
+        dnsServerModel.addElement("8.8.8.8");
+        dnsServerModel.addElement("1.1.1.1");
+        dnsServerModel.addElement("223.5.5.5");
+        final JScrollPane serverListScroll = new JScrollPane(serverList);
+        serverListScroll.setBorder(new EmptyBorder(2, 2, 2, 2));
+
+        final JButton addServerButton = new JButton("添加");
+        addServerButton.addActionListener(e -> {
+            String s = serverField.getText() == null ? "" : serverField.getText().trim();
+            if (s.isEmpty()) {
+                return;
+            }
+            if (!dnsServerModel.contains(s)) {
+                dnsServerModel.addElement(s);
+            }
+            serverField.setText("");
+        });
+        serverField.addActionListener(e -> addServerButton.doClick());
+        final JButton removeServerButton = new JButton("移除选中");
+        removeServerButton.addActionListener(e -> {
+            int idx = serverList.getSelectedIndex();
+            if (idx >= 0) {
+                dnsServerModel.remove(idx);
+            }
+        });
+
         final JButton runButton = new JButton("解析");
         runButton.addActionListener(e -> async(TAB_NSLOOKUP, () -> {
             String host = hostField.getText() == null ? "" : hostField.getText().trim();
@@ -124,21 +167,121 @@ public class NetToolsDialog extends JDialog {
                 append("请输入主机名。\n", TAB_NSLOOKUP);
                 return;
             }
-            try {
-                List<DnsLookup.DnsRecord> records = DnsLookup.resolve(host);
-                StringBuilder sb = new StringBuilder();
-                sb.append("名称:    ").append(host).append('\n');
-                for (DnsLookup.DnsRecord record : records) {
-                    sb.append("          ").append(record.getAddress())
-                            .append("    [").append(record.family()).append(']').append('\n');
+            List<String> servers = new ArrayList<>();
+            for (int i = 0; i < dnsServerModel.size(); i++) {
+                servers.add(dnsServerModel.get(i));
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("名称: ").append(host).append('\n');
+            if (servers.isEmpty()) {
+                sb.append("(未指定 DNS 服务器, 使用系统默认解析)\n");
+                try {
+                    List<DnsLookup.DnsRecord> records = DnsLookup.resolve(host);
+                    for (DnsLookup.DnsRecord record : records) {
+                        sb.append("          ").append(record.getAddress())
+                                .append("    [").append(record.family()).append(']').append('\n');
+                    }
+                } catch (Exception ex) {
+                    sb.append("无法解析主机: ").append(ex.getMessage()).append('\n');
                 }
                 append(sb.toString(), TAB_NSLOOKUP);
-            } catch (Exception ex) {
-                append("无法解析主机: " + ex.getMessage() + "\n", TAB_NSLOOKUP);
+                return;
             }
+            sb.append("DNS 服务器 (").append(servers.size()).append(" 个):\n");
+            List<DnsLookup.ServerResult> results = DnsLookup.resolveViaServers(host, servers, 3000);
+            for (DnsLookup.ServerResult result : results) {
+                sb.append("  [").append(result.getServer()).append("]");
+                if (result.isSuccess()) {
+                    sb.append("  ").append(result.getElapsedMs()).append("ms\n");
+                    for (DnsLookup.DnsRecord record : result.getRecords()) {
+                        sb.append("        ").append(record.getAddress())
+                                .append("    [").append(record.family()).append(']').append('\n');
+                    }
+                } else {
+                    sb.append("  失败: ").append(result.getError()).append('\n');
+                }
+            }
+            append(sb.toString(), TAB_NSLOOKUP);
         }));
+
+        JPanel serverRow = panelRow(new JLabel("DNS 服务器:"), serverField, addServerButton, removeServerButton);
+        JPanel listPanel = new JPanel(new MigLayout("insets 0, gap 6", "[grow, fill]", "[grow, fill]"));
+        listPanel.add(serverListScroll, "grow, push, wrap");
         return wrapTab(
                 panelRow(new JLabel("主机名:"), hostField),
+                serverRow,
+                fullRow(listPanel),
+                panelRow(runButton));
+    }
+
+    // ==================== ICMP Ping ====================
+
+    private JPanel createIcmpPingTab() {
+        final JTextField hostField = new JTextField(24);
+        hostField.getAccessibleContext().setAccessibleDescription("目标主机名或 IP 地址");
+        final JTextField countField = new JTextField(6);
+        countField.setText("4");
+        countField.getAccessibleContext().setAccessibleDescription("探测次数 (1-100)");
+        final JButton runButton = new JButton("Ping");
+        runButton.addActionListener(e -> async(TAB_ICMP_PING, () -> {
+            String host = hostField.getText() == null ? "" : hostField.getText().trim();
+            if (host.isEmpty()) {
+                append("请输入主机名或 IP 地址。\n", TAB_ICMP_PING);
+                return;
+            }
+            int count = 4;
+            try {
+                count = Integer.parseInt(countField.getText().trim());
+            } catch (NumberFormatException ignored) {
+                // 非法输入回退默认 4 次
+            }
+            if (count < 1 || count > 100) {
+                append("探测次数必须为 1-100 的整数。\n", TAB_ICMP_PING);
+                return;
+            }
+            IcmpPing.PingSummary summary = IcmpPing.ping(host, count, 3000);
+            append(summary.toString() + "\n", TAB_ICMP_PING);
+        }));
+        return wrapTab(
+                panelRow(new JLabel("主机名:"), hostField, new JLabel("次数:"), countField),
+                panelRow(runButton));
+    }
+
+    // ==================== 路由追踪 ====================
+
+    private JPanel createTracerouteTab() {
+        final JTextField hostField = new JTextField(24);
+        hostField.getAccessibleContext().setAccessibleDescription("目标主机名或 IP 地址");
+        final JTextField hopField = new JTextField(6);
+        hopField.setText("30");
+        hopField.getAccessibleContext().setAccessibleDescription("最大跳数 (1-64)");
+        final JButton runButton = new JButton("追踪");
+        runButton.addActionListener(e -> async(TAB_TRACEROUTE, () -> {
+            String host = hostField.getText() == null ? "" : hostField.getText().trim();
+            if (host.isEmpty()) {
+                append("请输入主机名或 IP 地址。\n", TAB_TRACEROUTE);
+                return;
+            }
+            int maxHops = 30;
+            try {
+                maxHops = Integer.parseInt(hopField.getText().trim());
+            } catch (NumberFormatException ignored) {
+                // 非法输入回退默认 30 跳
+            }
+            if (maxHops < 1 || maxHops > 64) {
+                append("最大跳数必须为 1-64 的整数。\n", TAB_TRACEROUTE);
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("追踪到 ").append(host).append(" 的路由 (最多 ").append(maxHops).append(" 跳):\n");
+            List<Traceroute.HopResult> hops = Traceroute.trace(host, maxHops, 3000);
+            for (Traceroute.HopResult hop : hops) {
+                sb.append(hop.toString()).append('\n');
+            }
+            append(sb.toString(), TAB_TRACEROUTE);
+        }));
+        return wrapTab(
+                panelRow(new JLabel("主机名:"), hostField, new JLabel("最大跳数:"), hopField),
                 panelRow(runButton));
     }
 
@@ -287,6 +430,15 @@ public class NetToolsDialog extends JDialog {
         JPanel row = new JPanel(new MigLayout("insets 0, gap 6", cols.toString(), "center"));
         for (JComponent c : comps) {
             row.add(c);
+        }
+        return row;
+    }
+
+    /** 构造一个仅含列表/面板的无标签行: 组件占满整行宽度 */
+    private JPanel fullRow(JComponent... comps) {
+        JPanel row = new JPanel(new MigLayout("insets 0, gap 6", "[grow, fill]", "center"));
+        for (JComponent c : comps) {
+            row.add(c, "grow, fill");
         }
         return row;
     }

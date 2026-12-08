@@ -1,4 +1,6 @@
 package com.jcurl.perf;
+import com.jcurl.testcompat.FilesCompat;
+import static com.jcurl.testcompat.TestCompat.listOf;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -60,7 +62,7 @@ class ReportExporterTest {
         exporter.exportHtml(createSnapshot(), createHistory(), createConfig(), outputPath);
 
         assertTrue(Files.exists(outputPath));
-        String content = Files.readString(outputPath);
+        String content = FilesCompat.readString(outputPath);
         assertTrue(content.contains("<html"));
         assertTrue(content.contains("Jcurl 性能测试报告"));
         assertTrue(content.contains("1000"));  // totalRequests
@@ -76,7 +78,7 @@ class ReportExporterTest {
         exporter.exportJson(createSnapshot(), createHistory(), createConfig(), outputPath);
 
         assertTrue(Files.exists(outputPath));
-        String content = Files.readString(outputPath);
+        String content = FilesCompat.readString(outputPath);
         assertTrue(content.contains("\"totalRequests\""));
         assertTrue(content.contains("\"summary\""));
         assertTrue(content.contains("\"history\""));
@@ -91,7 +93,7 @@ class ReportExporterTest {
         exporter.exportCsv(createSnapshot(), createHistory(), outputPath);
 
         assertTrue(Files.exists(outputPath));
-        String content = Files.readString(outputPath);
+        String content = FilesCompat.readString(outputPath);
         assertTrue(content.contains("时间(秒)"));
         assertTrue(content.contains("RPS"));
         assertTrue(content.contains("P50"));
@@ -105,7 +107,7 @@ class ReportExporterTest {
 
         exporter.exportHtml(createSnapshot(), createHistory(), createConfig(), outputPath);
 
-        String content = Files.readString(outputPath);
+        String content = FilesCompat.readString(outputPath);
         assertTrue(content.contains("rpsData"));
         assertTrue(content.contains("p50Data"));
         assertTrue(content.contains("p90Data"));
@@ -119,10 +121,10 @@ class ReportExporterTest {
     void exportWithEmptyHistory() throws Exception {
         Path outputPath = tempDir.resolve("empty_report.html");
 
-        exporter.exportHtml(createSnapshot(), List.of(), createConfig(), outputPath);
+        exporter.exportHtml(createSnapshot(), listOf(), createConfig(), outputPath);
 
         assertTrue(Files.exists(outputPath));
-        String content = Files.readString(outputPath);
+        String content = FilesCompat.readString(outputPath);
         assertTrue(content.contains("1000"));
     }
 }

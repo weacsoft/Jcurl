@@ -1,4 +1,5 @@
 package com.jcurl.plugin.net;
+import java.util.List;
 
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.AfterEach;
@@ -41,7 +42,7 @@ class NetToolsTest {
 
     @Test
     void shouldResolveLoopback() throws Exception {
-        var records = DnsLookup.resolve("localhost");
+        List<DnsLookup.DnsRecord> records = DnsLookup.resolve("localhost");
         assertFalse(records.isEmpty(), "localhost 应至少解析出一条记录");
         boolean anyLoopback = records.stream().anyMatch(r -> r.getAddress().equals("127.0.0.1")
                 || r.getAddress().equals("0:0:0:0:0:0:0:1"));
@@ -50,7 +51,7 @@ class NetToolsTest {
 
     @Test
     void shouldResolveIpLiteral() throws Exception {
-        var records = DnsLookup.resolve("127.0.0.1");
+        List<DnsLookup.DnsRecord> records = DnsLookup.resolve("127.0.0.1");
         assertEquals(1, records.size());
         assertEquals("127.0.0.1", records.get(0).getAddress());
         assertEquals("ipv4", records.get(0).family());
@@ -61,6 +62,43 @@ class NetToolsTest {
         // 不存在的域名, 触发 UnknownHostException
         assertThrows(java.net.UnknownHostException.class,
                 () -> DnsLookup.resolve("jcurl-nonexistent-host.invalid"));
+    }
+
+    @Test
+    void shouldQueryViaSpecifiedServers() {
+        // 指定服务器列表逐一查询: 每个服务器独立成一条结果, 顺序与输入一致
+        java.util.List<String> servers = new java.util.ArrayList<>();
+        servers.add("8.8.8.8");
+        servers.add("1.1.1.1");
+        java.util.List<DnsLookup.ServerResult> results =
+                DnsLookup.resolveViaServers("example.com", servers, 3000);
+        assertEquals(2, results.size(), "结果条数应与服务器数一致");
+        assertEquals("8.8.8.8", results.get(0).getServer());
+        assertEquals("1.1.1.1", results.get(1).getServer());
+        for (DnsLookup.ServerResult r : results) {
+            assertNotNull(r.getElapsedMs());
+        }
+    }
+
+    @Test
+    void shouldReturnEmptyForEmptyServerList() {
+        java.util.List<DnsLookup.ServerResult> results =
+                DnsLookup.resolveViaServers("example.com", new java.util.ArrayList<String>(), 3000);
+        assertTrue(results.isEmpty(), "空服务器列表应返回空结果");
+    }
+
+    @Test
+    void shouldPingLoopback() {
+        IcmpPing.PingSummary summary = IcmpPing.ping("127.0.0.1", 2, 1000);
+        assertEquals(2, summary.getSent());
+        assertTrue(summary.getReceived() >= 0);
+    }
+
+    @Test
+    void shouldTraceToLoopback() {
+        java.util.List<Traceroute.HopResult> hops = Traceroute.trace("127.0.0.1", 4, 1000);
+        assertFalse(hops.isEmpty(), "应至少产生一跳");
+        assertEquals(1, hops.get(0).getHop(), "首跳应为 1");
     }
 
     // ---------- TcpPing ----------
@@ -91,7 +129,7 @@ class NetToolsTest {
                 ByteArrayInputStream fromUser = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
                 ByteArrayOutputStream toConsole = new ByteArrayOutputStream();
                 TelnetClient.interactiveLoop(session, fromUser, toConsole, 500);
-                String console = toConsole.toString(StandardCharsets.UTF_8);
+                String console = toConsole.toString("UTF-8");
                 assertTrue(console.contains("PING"), "控制台应回显用户输入");
                 assertTrue(console.contains("echo: PING"), "应收到服务器回显");
             } finally {
@@ -128,7 +166,7 @@ class NetToolsTest {
                             break;
                         }
                     }
-                    String text = line.toString(StandardCharsets.UTF_8).trim();
+                    String text = line.toString("UTF-8").trim();
                     if (!text.isEmpty()) {
                         out.write(("echo: " + text + "\r\n").getBytes(StandardCharsets.UTF_8));
                         out.flush();
