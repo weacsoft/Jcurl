@@ -32,7 +32,7 @@ import java.util.List;
  *   <li>变量函数: {{$urlencode}} URL 编码, {{$rfc1123date}} RFC1123 格式日期</li>
  * </ul>
  * <p>
- * 安装方法: 在插件管理对话框中选择 jcurl-plugin-demo-0.1.0.jar 文件安装,
+ * 安装方法: 在插件管理对话框中选择 jcurl-plugin-demo-0.1.1.jar 文件安装,
  * 或复制到数据目录下的 plugins/ 目录(默认 .api-client/plugins/,相对当前工作目录)。
  */
 @JcurlPlugin(
