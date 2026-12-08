@@ -44,7 +44,7 @@ public class CliLauncher {
 
     private static final Logger log = LoggerFactory.getLogger(CliLauncher.class);
 
-    private static final String VERSION = "0.1.1";
+    private static final String VERSION = "0.1.2";
 
     /**
      * CLI 主入口。

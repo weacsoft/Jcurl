@@ -12,7 +12,7 @@
     -->
     <groupId>com.jcurl</groupId>
     <artifactId>jcurl-parent</artifactId>
-    <version>0.1.1</version>
+    <version>0.1.2</version>
     <packaging>pom</packaging>
     <name>Jcurl Parent</name>
     <description>Jcurl 多模块聚合父 POM</description>

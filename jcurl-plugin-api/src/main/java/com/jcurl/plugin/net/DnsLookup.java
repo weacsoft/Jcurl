@@ -295,10 +295,10 @@ public final class DnsLookup {
             if (pos[0] + 10 > len) {
                 break;
             }
+            // 资源记录固定 10 字节: TYPE(2) + CLASS(2) + TTL(4) + RDLENGTH(2)
             int type = readShort(data, pos[0]);
-            pos[0] += 4; // TYPE(2) + CLASS(2)
-            int rdLength = readShort(data, pos[0]);
-            pos[0] += 2;
+            int rdLength = readShort(data, pos[0] + 8);
+            pos[0] += 10;
             if (pos[0] + rdLength > len) {
                 break;
             }
