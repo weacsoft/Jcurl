@@ -1,6 +1,6 @@
 # Jcurl 项目交接文档(Swing 模块)
 
-> 最后更新: 2026-12-06(2026-11-29 第二轮全仓审计修复、v0.1.1 发布与文档修订)
+> 最后更新: 2026-12-08(2026-12 第三轮全仓审计修复、GUI/CLI 实测验证、v0.1.1 发布)
 > 项目路径: `D:\0code\Java\JCurl`(本文档描述其中的 Swing 模块 `jcurl-swing`,JDK 8 / Win7 兼容;项目另含 core / javafx / plugin-api / plugin-demo 模块)
 
 ---
